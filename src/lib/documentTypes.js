@@ -1,0 +1,1 @@
+export const DOCUMENT_TYPES = ["GST Certificate", "Trade License", "KYC Form", "Agreement"];
