@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     ENV: str = "development"
     DATABASE_URL: str = "sqlite:///./bioassist_local.db"
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    RETRIEVAL_MIN_SCORE: float = Field(default=0.25, ge=0.0, le=1.0)
     JWT_SECRET: str = "change-me-dev-secret-at-least-32-chars"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, ge=1)
@@ -33,6 +35,7 @@ class Settings(BaseSettings):
     STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = "uploads"
     CHROMA_DIR: str = "chroma_data"
+    DEBUG_TIMING: bool = False
 
     @property
     def cors_origins(self) -> list[str]:

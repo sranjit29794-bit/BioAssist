@@ -1,0 +1,130 @@
+{
+  "_synthetic_notice": "FICTIONAL SYNTHETIC MANUAL CHUNKS FOR STUB RETRIEVAL TESTING ONLY. DO NOT TREAT AS REAL MEDICAL DEVICE INSTRUCTIONS.",
+  "chunks": [
+    {
+      "document": "BA-480 Clinical Chemistry Analyzer User Manual",
+      "page": 14,
+      "text": "The BA-480 Clinical Chemistry Analyzer delivers 480 photometric tests per hour (up to 640 tests per hour with the optional ISE electrolyte module). It features a 90-position continuous-load sample tray and a 60-channel refrigerated reagent deck maintained between 2 and 8 degrees Celsius."
+    },
+    {
+      "document": "BA-480 Clinical Chemistry Analyzer User Manual",
+      "page": 28,
+      "text": "Footprint for the BA-480 Clinical Chemistry Analyzer is 1.8 x 0.9 m with a dry weight of 320 kg. Electrical supply requires 220-240 V AC at 50 Hz on a dedicated 16 A circuit with stabilized UPS backup and floor drain clearance."
+    },
+    {
+      "document": "BA-480 Clinical Chemistry Analyzer User Manual",
+      "page": 42,
+      "text": "Calibrate the BA-480 Clinical Chemistry Analyzer every 14 days and immediately after every reagent lot change. A photometric drift above 3% across a 12-hour run must be investigated with a water blank before releasing the next patient batch."
+    },
+    {
+      "document": "BA-480 Clinical Chemistry Analyzer Service Manual",
+      "page": 61,
+      "text": "Reagent probe misalignment on the BA-480 presents as repeatable calibration drift following reagent pack replacement. Re-center using alignment jig BA-JIG-14 and verify performance across three consecutive calibrator runs within 1.5% CV."
+    },
+    {
+      "document": "BA-480 Clinical Chemistry Analyzer Service Manual",
+      "page": 79,
+      "text": "Cuvette wash station vacuum chatter or foam overflow indicates a pinched rinse tubing line or worn peristaltic diaphragm on manifold station 2. Replace the diaphragm kit every 50,000 test cycles and flush with 1% hypochlorite solution."
+    },
+    {
+      "document": "BH-90 Hematology Workstation User Manual",
+      "page": 19,
+      "text": "The BH-90 Hematology Workstation performs a 5-part white blood cell differential reporting 26 clinical parameters at a sustained throughput of 90 samples per hour, using a 50-tube continuous auto-loader."
+    },
+    {
+      "document": "BH-90 Hematology Workstation Installation Manual",
+      "page": 18,
+      "text": "Allow 0.9 x 0.7 m of benchtop footprint plus 20 cm rear ventilation clearance for the BH-90 Hematology Workstation reagent bay. The auto-loader rail is laser-calibrated at the factory and requires no field mechanical adjustment."
+    },
+    {
+      "document": "BH-90 Hematology Workstation User Manual",
+      "page": 53,
+      "text": "When exporting BH-90 quality control results or patient flags to a laboratory information system over HL7 or ASTM, enable full suspect-flag serialization under LIS Setup > Protocol v3.4.2 so manual slide-review flags are not truncated."
+    },
+    {
+      "document": "BH-90 Hematology Workstation User Manual",
+      "page": 77,
+      "text": "Inspect the BH-90 auto-loader rack guides every 5,000 tubes processed. Intermittent tube jams around rack position 12 indicate worn PTFE guide rails that should be swapped using spare kit BH-RG-04."
+    },
+    {
+      "document": "BH-90 Hematology Workstation Service Manual",
+      "page": 91,
+      "text": "Sample aspiration error H-108 on the BH-90 indicates an obstructed clot catcher or insufficient EDTA whole blood volume below 150 microliters in primary closed tubes."
+    },
+    {
+      "document": "NovaScan XR-200 User Manual",
+      "page": 24,
+      "text": "The NovaScan XR-200 digital radiography system uses a 43 x 43 cm amorphous selenium flat-panel detector paired with a 32 kW high-frequency X-ray generator producing DICOM 3.0 compliant diagnostic studies."
+    },
+    {
+      "document": "NovaScan XR-200 User Manual",
+      "page": 48,
+      "text": "NovaScan XR-200 patient throughput is rated up to 120 examinations per hour in the standing chest workflow, or 90 examinations per hour when the operator selects the low-dose paediatric exposure profile."
+    },
+    {
+      "document": "NovaScan XR-200 Installation Manual",
+      "page": 12,
+      "text": "Site preparation for the NovaScan XR-200 requires a dedicated 16 A single-phase circuit with an isolated protective earth (resistance below 2.0 ohms) and a minimum clear room floor area of 2.4 x 2.0 m. Detector thermal warm-up completes in 90 seconds."
+    },
+    {
+      "document": "NovaScan XR-200 Service Guide",
+      "page": 35,
+      "text": "Error code E-204 on the NovaScan XR-200 triggers when the detector protective earth interlock measures above threshold or the umbilical tether connector latches unevenly after system transport. Reseat the tether latch and confirm earth continuity before clearing."
+    },
+    {
+      "document": "ViroQuant PCR-96 User Manual",
+      "page": 11,
+      "text": "The ViroQuant PCR-96 thermal cycler supports standard 96-well skirted PCR plates across 6 optical fluorescence channels (FAM, VIC, HEX, ROX, Cy5, Cy5.5), completing a 40-cycle multiplex quantitative assay in 45 minutes."
+    },
+    {
+      "document": "ViroQuant PCR-96 User Manual",
+      "page": 33,
+      "text": "For high baseline noise on the FAM channel during early cycles 1 through 8 on ViroQuant PCR-96 runs, confirm optical cap clarity, spin plates at 1,500 rpm for 60 seconds to remove microbubbles, and keep passive ROX normalization enabled."
+    },
+    {
+      "document": "ViroQuant PCR-96 Service Manual",
+      "page": 47,
+      "text": "The ViroQuant PCR-96 benchtop footprint is 0.5 x 0.6 m with a Peltier block ramp rate of 5.5 degrees Celsius per second and heated lid temperature held at 105 degrees Celsius to eliminate condensation."
+    },
+    {
+      "document": "Reagent Handling and Storage Guide",
+      "page": 9,
+      "text": "Store unopened clinical chemistry and PCR reagents strictly between 2 and 8 degrees Celsius away from direct sunlight. Equilibrate refrigerated cartridges to ambient room temperature (20-25 C) for 30 minutes before loading, and never top up partially used bottles."
+    },
+    {
+      "document": "Reagent Handling and Storage Guide",
+      "page": 14,
+      "text": "Once opened on board the refrigerated deck of the BA-480, liquid-stable reagent packs retain onboard stability for 28 days provided evaporation caps remain seated during standby."
+    },
+    {
+      "document": "Distributor Onboarding Guide",
+      "page": 6,
+      "text": "New distributor onboarding consists of five sequential milestones: Company details, KYC documents, signed Distributor Agreement, Technical Product Training, and final Compliance Approval."
+    },
+    {
+      "document": "Distributor Onboarding Guide",
+      "page": 8,
+      "text": "KYC onboarding verification requires three documents uploaded as legible scans under 10 MB each (PDF, JPG, or PNG): the GST registration certificate, entity PAN card, and government photo ID for every signing director."
+    },
+    {
+      "document": "Distributor Training Handbook",
+      "page": 4,
+      "text": "Distributor technical training covers two mandatory e-learning modules: Module 1 on Chemistry and Hematology basics, and Module 2 on Imaging and Service procedures. An assessment score above 80% is required to unlock final approval."
+    },
+    {
+      "document": "Distributor Installation Handbook",
+      "page": 6,
+      "text": "Before commissioning any analyzer at a hospital site, complete the pre-installation checklist covering power stability, floor clearance, Ethernet LIS drop, and a 24-hour stability run. Book a Biorad field engineer at least 5 working days prior to go-live."
+    },
+    {
+      "document": "Distributor Terms and Warranty",
+      "page": 22,
+      "text": "Standard commercial warranty is 24 months on all main diagnostic instruments (BA-480, BH-90, ViroQuant PCR-96) and 12 months on the NovaScan XR-200 flat-panel detector, effective from the signed commissioning handover date."
+    },
+    {
+      "document": "Support Escalation Handbook",
+      "page": 5,
+      "text": "Open service requests move from Open to In Progress when assigned to a Biorad field specialist, and to Resolved after diagnostic verification. High-priority hardware downtime tickets target an initial response within 4 business hours and resolution under 24 hours."
+    }
+  ]
+}

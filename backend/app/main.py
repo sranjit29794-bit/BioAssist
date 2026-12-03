@@ -4,7 +4,19 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import check_db_connection
-from app.routers import admin_users, auth
+from app.timing import RequestTimingMiddleware
+from app.routers import (
+    admin_analytics,
+    admin_tickets,
+    admin_users,
+    auth,
+    chat,
+    dashboard,
+    files,
+    onboarding,
+    products,
+    tickets,
+)
 
 
 @asynccontextmanager
@@ -29,6 +41,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if settings.DEBUG_TIMING:
+        application.add_middleware(RequestTimingMiddleware)
 
     @application.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:
@@ -41,6 +55,14 @@ def create_app() -> FastAPI:
 
     application.include_router(auth.router, prefix="/api")
     application.include_router(admin_users.router, prefix="/api")
+    application.include_router(products.router, prefix="/api")
+    application.include_router(onboarding.router, prefix="/api")
+    application.include_router(tickets.router, prefix="/api")
+    application.include_router(admin_tickets.router, prefix="/api")
+    application.include_router(dashboard.router, prefix="/api")
+    application.include_router(admin_analytics.router, prefix="/api")
+    application.include_router(files.router, prefix="/api")
+    application.include_router(chat.router, prefix="/api")
     return application
 
 

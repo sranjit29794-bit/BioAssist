@@ -39,3 +39,40 @@ This document records every integration or field mismatch between the standalone
 - **Products, Tickets, and Knowledge Documents**:
   - Frontend mock shapes include `sku`, `summary`, `tests_per_hour`, `sample_capacity`, `launch_date` on products; `chunks`, `file_name`, `size_kb`, `pages`, `indexed_at` on knowledge manuals; and `distributor_name`, `product_name`, `updated_at`, `timeline`, `thread` on tickets. Phase B/C routers will either compute/join these fields or add adapter mappings.
 
+## 7. Backend Phase B Contract Resolutions (Without Editing `frontend/`)
+
+- **Ticket ID (`ticket_no` vs `id`)**:
+  - Frontend `TicketRow.jsx`, `TicketsTable.jsx`, `LatestTickets.jsx`, and `TicketDetail.jsx` render `{ticket.id}` directly in a narrow `74px` monospace column (expecting `TKT-0001`) and navigate to `/tickets/${ticket.id}`.
+  - Backend stores UUID `id` and sequential `ticket_no` (`TKT-0001`), returns `id: ticket.ticket_no` alongside `ticket_no` and `uuid: ticket.id`, and resolves `/tickets/{id}` and `/admin/tickets/{id}` by either UUID or `ticket_no`.
+- **Route & Method Aliases**:
+  - Frontend calls `/products` (`POST/PATCH/DELETE`), `/tickets` (admin list/detail/update via `PATCH` + `/replies`), and `/onboarding` + `POST /onboarding/steps/{id}/complete`, while the Phase B backend spec also expects `/admin/products*`, `/admin/tickets*` (`PUT`), `/onboarding/checklist`, and `PUT /onboarding/steps/{id}`. Both sets of paths/methods are exposed.
+- **Products UI Fields**:
+  - Added `sku`, `status`, `tests_per_hour`, `sample_capacity`, and `launch_date` to `products` in migration `0002` so Product list/detail/admin forms round-trip cleanly with real DB data. `summary` is derived from `description`.
+- **Ticket Creation (`POST /api/tickets`)**:
+  - Frontend `NewTicket.jsx` currently sends JSON `{ subject, description, priority, category, product_id, attachments: [filename] }`, while real file uploads use `multipart/form-data`. `POST /api/tickets` accepts both content types.
+- **Onboarding Progress & Out-of-Order Steps**:
+  - Exposed both `percent_complete` (UI) and `progress_percent`, allowed out-of-order completion matching `mockOnboardingSteps`, and surfaced the lowest-order incomplete step as `in_progress`.
+- **Empty Analytics Buckets**:
+  - `GET /api/admin/analytics` returns zero-filled daily buckets when `messages` has no rows for the selected `range`, or an empty list only if `range` has 0 days; actually, returning 0-count daily buckets allows the chart to render real zeros cleanly, while `top_products` / `top_unanswered` are empty lists until Phase C chat data exists.
+
+## 8. Key-Set Diff Audit (Real Backend JSON vs. Frontend Mocks)
+
+| Endpoint | Mock Keys Missing / Type Mismatch Fixed | Backend Additive Keys (Safe Superset) |
+| :--- | :--- | :--- |
+| `GET /api/distributor/overview` | **`next_step` fixed**: mock returns full step object `{ id, label, ... } \| null`; backend previously returned `str \| null`, crashing `OnboardingMini.jsx:54` (`nextStep.label.toLowerCase()`). `steps[*]` also includes both `label` and `title`. | `steps[*].title`; nested `recent_tickets[*]` includes `ticket_no, uuid, distributor_company, resolved_at, updates, attachments` |
+| `GET /api/onboarding` & `/onboarding/checklist` | **`next_step` fixed**: mock returns step object `{ id, label, description, status, order, required_docs } \| null`; backend previously returned `str \| null` (`Onboarding.jsx:27,90` reads `next_step.id` and `next_step.label.toLowerCase()`). | `progress_percent` (mirrors `percent_complete`), `steps[*].title` (mirrors `label`) |
+| `GET /api/products` & `/products/{id}` | All 12 mock keys (`id, sku, name, category, status, summary, description, specs, manuals, tests_per_hour, sample_capacity, launch_date`) present and type-compatible. | `is_fictional` |
+| `GET /api/tickets`, `/tickets/{id}`, `/admin/tickets` | All mock keys present (`id` is `TKT-XXXX`, `product_name`, `distributor_name`, `attachments` defaults `[]`). Note: mock stored company name in `distributor_name`, whereas backend sets `distributor_name = user.name` and exposes `distributor_company = user.company` (both non-null strings). | `ticket_no, uuid, distributor_company, resolved_at, updates` |
+| `GET /api/admin/distributors` | All 9 mock keys present (`city` returns `"—"` because `users` table has no city column). | `is_active, must_change_password` |
+| `GET /api/admin/overview` | All 7 top-level keys and nested keys match mock (`latest_tickets` returns up to 5 rows vs 4 in mock; `tickets_by_category` reflects actual ticket categories in DB). | None |
+| `GET /api/admin/analytics` | All 7 top-level keys (`range, questions_over_time, totals, abstain_rate, top_products, resolution, top_unanswered`) match mock. | None |
+
+## 9. Backend Phase C Chat Contract Resolutions (Without Editing `frontend/`)
+
+- **Conversation Detail vs Messages Path**:
+  - Frontend `src/api/chat.js` fetches `GET /chat/conversations/{id}/messages` returning `{ items }`, whereas the Phase C backend spec expects `GET /api/chat/conversations/{id}` with messages in order. Backend exposes both endpoints returning ordered messages.
+- **Conversation Creation Flow (`POST /api/chat/conversations`)**:
+  - Frontend `Chat.jsx` calls `POST /chat/conversations` with `{ title }` before calling `POST /chat/query`. Backend supports both pre-created `conversation_id` and implicit conversation creation when `conversation_id` is omitted on `POST /api/chat/query`.
+- **Source & Abstained Message Fields**:
+  - Backend stores canonical `{ id, document, doc_title, version, doc_type, page, snippet }` metadata from retrieval chunks, returns both `answer` and `content` on `POST /chat/query`, includes `used_fallback` (for Gemini fallback transparency), and attaches `question` to abstained assistant messages in conversation history so `AbstainedCard.jsx` can prefill `/app/tickets/new` even after reload.
+

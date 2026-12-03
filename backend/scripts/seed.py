@@ -5,7 +5,7 @@ Usage:
     python scripts/seed.py --reset
 """
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 
@@ -14,7 +14,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from sqlalchemy import delete, select  # noqa: E402
+from sqlalchemy import delete, select, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.config import settings  # noqa: E402
@@ -53,12 +53,41 @@ SEED_USERS = [
         "company": "Apex Diagnostics",
         "must_change_password": True,
     },
+    {
+        "email": "kaveri@demo.com",
+        "name": "Rohan Deshmukh",
+        "password": "demo1234",
+        "role": "DISTRIBUTOR",
+        "company": "Kaveri Health Labs",
+        "must_change_password": False,
+    },
+    {
+        "email": "norden@demo.com",
+        "name": "Freja Lindholm",
+        "password": "demo1234",
+        "role": "DISTRIBUTOR",
+        "company": "Norden Diagnostics AB",
+        "must_change_password": False,
+    },
+    {
+        "email": "sahyadri@demo.com",
+        "name": "Meera Kulkarni",
+        "password": "demo1234",
+        "role": "DISTRIBUTOR",
+        "company": "Sahyadri Medical Systems",
+        "must_change_password": False,
+    },
 ]
 
 SEED_PRODUCTS = [
     {
+        "sku": "BA-480",
         "name": "BA-480 Clinical Chemistry Analyzer",
         "category": "Clinical chemistry",
+        "status": "active",
+        "tests_per_hour": 480,
+        "sample_capacity": 90,
+        "launch_date": datetime(2024, 3, 15, tzinfo=timezone.utc),
         "description": (
             "The BA-480 is the workhorse of the chemistry line: 480 photometric tests per hour, "
             "90 sample positions and a 60-channel reagent deck."
@@ -72,8 +101,13 @@ SEED_PRODUCTS = [
         "is_fictional": True,
     },
     {
+        "sku": "BH-90",
         "name": "BH-90 Hematology Workstation",
         "category": "Hematology",
+        "status": "active",
+        "tests_per_hour": 90,
+        "sample_capacity": 50,
+        "launch_date": datetime(2024, 7, 1, tzinfo=timezone.utc),
         "description": (
             "The BH-90 runs a 5-part differential with a 50-tube auto-loader and a "
             "90-sample-per-hour throughput."
@@ -87,8 +121,13 @@ SEED_PRODUCTS = [
         "is_fictional": True,
     },
     {
+        "sku": "NS-XR200",
         "name": "NovaScan XR-200",
         "category": "Imaging",
+        "status": "active",
+        "tests_per_hour": 120,
+        "sample_capacity": 1,
+        "launch_date": datetime(2023, 11, 10, tzinfo=timezone.utc),
         "description": (
             "The NovaScan XR-200 is a 32 kW digital radiography system built for satellite "
             "imaging centres and orthopaedic clinics."
@@ -98,6 +137,26 @@ SEED_PRODUCTS = [
             {"label": "Throughput", "value": "Up to 120 exams / hour"},
             {"label": "Generator", "value": "32 kW high frequency"},
             {"label": "Footprint", "value": "2.4 x 2.0 m clear floor"},
+        ],
+        "is_fictional": True,
+    },
+    {
+        "sku": "VQ-96",
+        "name": "ViroQuant PCR-96",
+        "category": "Molecular",
+        "status": "active",
+        "tests_per_hour": 96,
+        "sample_capacity": 96,
+        "launch_date": datetime(2025, 1, 20, tzinfo=timezone.utc),
+        "description": (
+            "The ViroQuant PCR-96 delivers multiplex 6-channel real-time thermal cycling with "
+            "automated melt-curve verification in 45 minutes."
+        ),
+        "specs": [
+            {"label": "Format", "value": "96-well Peltier block"},
+            {"label": "Channels", "value": "6 optical detection channels"},
+            {"label": "Run time", "value": "45 min standard assay"},
+            {"label": "Footprint", "value": "0.5 x 0.6 m benchtop"},
         ],
         "is_fictional": True,
     },
@@ -164,6 +223,9 @@ def wipe_all_tables(db: Session) -> None:
         User,
     ):
         db.execute(delete(model))
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "postgresql":
+        db.execute(text("ALTER SEQUENCE IF EXISTS ticket_no_seq RESTART WITH 1"))
     db.commit()
 
 
@@ -196,6 +258,13 @@ def seed_database(db: Session) -> dict[str, int]:
             product = Product(**item)
             db.add(product)
             db.flush()
+        else:
+            if not product.sku:
+                product.sku = item["sku"]
+                product.status = item["status"]
+                product.tests_per_hour = item["tests_per_hour"]
+                product.sample_capacity = item["sample_capacity"]
+                product.launch_date = item["launch_date"]
         products_by_name[item["name"]] = product
 
     steps_by_order: dict[int, OnboardingStep] = {}
@@ -209,21 +278,35 @@ def seed_database(db: Session) -> dict[str, int]:
 
     dist = users_by_email["distributor@demo.com"]
     new_dist = users_by_email["newdistributor@demo.com"]
+    kaveri = users_by_email["kaveri@demo.com"]
+    norden = users_by_email["norden@demo.com"]
+    sahyadri = users_by_email["sahyadri@demo.com"]
     admin = users_by_email["admin@demo.com"]
 
-    for order, step in steps_by_order.items():
-        if not db.get(UserOnboarding, (dist.id, step.id)):
-            status_val = "done" if order <= 3 else ("in_progress" if order == 4 else "not_started")
-            db.add(
-                UserOnboarding(
-                    user_id=dist.id,
-                    step_id=step.id,
-                    status=status_val,
-                    completed_at=now if status_val == "done" else None,
+    onboarding_profiles = {
+        dist.id: 2,      # 2 of 5 steps done -> 40%
+        new_dist.id: 0,  # 0%
+        kaveri.id: 5,    # 100%
+        norden.id: 3,    # 60%
+        sahyadri.id: 1,  # 20%
+    }
+    for uid, done_limit in onboarding_profiles.items():
+        for order, step in steps_by_order.items():
+            if not db.get(UserOnboarding, (uid, step.id)):
+                if order <= done_limit:
+                    status_val = "done"
+                elif order == done_limit + 1:
+                    status_val = "in_progress"
+                else:
+                    status_val = "not_started"
+                db.add(
+                    UserOnboarding(
+                        user_id=uid,
+                        step_id=step.id,
+                        status=status_val,
+                        completed_at=now if status_val == "done" else None,
+                    )
                 )
-            )
-        if not db.get(UserOnboarding, (new_dist.id, step.id)):
-            db.add(UserOnboarding(user_id=new_dist.id, step_id=step.id, status="not_started"))
 
     seed_tickets = [
         {
@@ -235,8 +318,10 @@ def seed_database(db: Session) -> dict[str, int]:
             "status": "in_progress",
             "subject": "NovaScan XR-200 detector error after transport",
             "description": "After moving the system to the new site, the detector reports E-204 on first exposure.",
-            "assigned_to": admin.name,
-            "reply": "E-204 is a detector interlock, almost always the earth connection.",
+            "assigned_to": "Nadia Vance",
+            "created_at": now - timedelta(days=2, hours=5),
+            "resolved_at": None,
+            "reply": "E-204 is a detector interlock, almost always the earth connection. Please verify grounding resistance.",
         },
         {
             "ticket_no": "TKT-0002",
@@ -248,19 +333,79 @@ def seed_database(db: Session) -> dict[str, int]:
             "subject": "GST certificate rejected on upload",
             "description": "The GST certificate was rejected during onboarding. The scan is legible to me.",
             "assigned_to": None,
+            "created_at": now - timedelta(days=1, hours=3),
+            "resolved_at": None,
             "reply": None,
         },
         {
             "ticket_no": "TKT-0003",
             "user_id": dist.id,
             "product_id": products_by_name["BA-480 Clinical Chemistry Analyzer"].id,
-            "category": "Hardware",
+            "category": "Calibration",
             "priority": "high",
             "status": "resolved",
             "subject": "BA-480 calibration drift across 12-hour run",
             "description": "Calibration drifts 4% across a 12-hour run after a reagent lot change.",
             "assigned_to": admin.name,
-            "reply": "Probe realigned; three calibration runs within tolerance.",
+            "created_at": now - timedelta(days=6, hours=14),
+            "resolved_at": now - timedelta(days=6, hours=2),
+            "reply": "Probe realigned and fresh photometer blank recorded; three calibration runs within tolerance.",
+        },
+        {
+            "ticket_no": "TKT-0004",
+            "user_id": kaveri.id,
+            "product_id": products_by_name["BH-90 Hematology Workstation"].id,
+            "category": "Software",
+            "priority": "low",
+            "status": "resolved",
+            "subject": "LIS HL7 export drops differential flags",
+            "description": "Custom ASTM/HL7 bridge truncates suspect flags for manual slide review.",
+            "assigned_to": "Marcus Chen",
+            "created_at": now - timedelta(days=5, hours=20),
+            "resolved_at": now - timedelta(days=5, hours=4),
+            "reply": "Updated HL7 mapping table in firmware 3.4.2; flags now forward cleanly.",
+        },
+        {
+            "ticket_no": "TKT-0005",
+            "user_id": norden.id,
+            "product_id": products_by_name["ViroQuant PCR-96"].id,
+            "category": "Reagents",
+            "priority": "medium",
+            "status": "in_progress",
+            "subject": "PCR-96 FAM channel baseline noise on new master mix",
+            "description": "Low-level baseline drift observed on cycles 1-8 with Lot VQ-882.",
+            "assigned_to": "Dr. Kaito Takahashi",
+            "created_at": now - timedelta(days=3, hours=8),
+            "resolved_at": None,
+            "reply": "Reviewing optical gain logs for Lot VQ-882; please keep ROX normalization enabled.",
+        },
+        {
+            "ticket_no": "TKT-0006",
+            "user_id": sahyadri.id,
+            "product_id": products_by_name["BA-480 Clinical Chemistry Analyzer"].id,
+            "category": "Hardware",
+            "priority": "medium",
+            "status": "open",
+            "subject": "Cuvette wash station vacuum pump chatter",
+            "description": "Intermittent rattling sound during post-run rinse cycle on station 2.",
+            "assigned_to": None,
+            "created_at": now - timedelta(hours=14),
+            "resolved_at": None,
+            "reply": None,
+        },
+        {
+            "ticket_no": "TKT-0007",
+            "user_id": kaveri.id,
+            "product_id": products_by_name["BH-90 Hematology Workstation"].id,
+            "category": "Training",
+            "priority": "low",
+            "status": "resolved",
+            "subject": "Requesting extra operator seats for module 2 assessment",
+            "description": "Two field service engineers joined this month and need access to the imaging module.",
+            "assigned_to": "Elena Lindqvist",
+            "created_at": now - timedelta(days=4, hours=10),
+            "resolved_at": now - timedelta(days=4, hours=3),
+            "reply": "Provisioned two additional training seats under Kaveri Health Labs.",
         },
     ]
 
@@ -276,26 +421,131 @@ def seed_database(db: Session) -> dict[str, int]:
                 subject=item["subject"],
                 description=item["description"],
                 assigned_to=item["assigned_to"],
+                attachments=[],
+                created_at=item["created_at"],
+                updated_at=item["resolved_at"] or item["created_at"],
+                resolved_at=item["resolved_at"],
             )
             db.add(ticket)
             db.flush()
             db.add(
                 TicketUpdate(
                     ticket_id=ticket.id,
-                    author_id=dist.id,
-                    message=item["description"],
+                    author_id=item["user_id"],
+                    message="Ticket submitted",
                     new_status="open",
+                    created_at=item["created_at"],
                 )
             )
             if item["reply"]:
+                reply_time = item["resolved_at"] or (item["created_at"] + timedelta(hours=2))
                 db.add(
                     TicketUpdate(
                         ticket_id=ticket.id,
                         author_id=admin.id,
                         message=item["reply"],
                         new_status=item["status"],
+                        created_at=reply_time,
                     )
                 )
+
+    seed_conversations = [
+        {
+            "title": "BA-480 calibration frequency",
+            "created_at": now - timedelta(days=1, hours=2),
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "How often should I calibrate the BA-480 after a reagent change?",
+                    "sources": [],
+                    "abstained": False,
+                    "created_at": now - timedelta(days=1, hours=2),
+                },
+                {
+                    "role": "assistant",
+                    "content": (
+                        "Calibrate the BA-480 Clinical Chemistry Analyzer every 14 days and "
+                        "immediately after every reagent lot change. Any drift above 3% across a "
+                        "12-hour run should be checked with a water blank before releasing results."
+                    ),
+                    "sources": [
+                        {
+                            "id": "src_1",
+                            "document": "BA-480 Clinical Chemistry Analyzer User Manual",
+                            "doc_title": "BA-480 Clinical Chemistry Analyzer User Manual",
+                            "version": "v4.1",
+                            "doc_type": "Approved manual",
+                            "page": 42,
+                            "snippet": "Calibrate the BA-480 Clinical Chemistry Analyzer every 14 days and immediately after every reagent lot change.",
+                        }
+                    ],
+                    "abstained": False,
+                    "created_at": now - timedelta(days=1, hours=2) + timedelta(seconds=3),
+                },
+            ],
+        },
+        {
+            "title": "BA-480 lunar shipping policy",
+            "created_at": now - timedelta(hours=10),
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "What is the BA-480 cold-chain warranty for lunar orbital stations?",
+                    "sources": [],
+                    "abstained": False,
+                    "created_at": now - timedelta(hours=10),
+                },
+                {
+                    "role": "assistant",
+                    "content": (
+                        "I couldn't find this in the approved documentation. "
+                        "Rather than guess, I can pass this to the Biorad support team."
+                    ),
+                    "sources": [],
+                    "abstained": True,
+                    "created_at": now - timedelta(hours=10) + timedelta(seconds=2),
+                },
+            ],
+        },
+    ]
+
+    for conv_item in seed_conversations:
+        existing_conv = db.scalar(
+            select(Conversation).where(
+                Conversation.user_id == dist.id,
+                Conversation.title == conv_item["title"],
+            )
+        )
+        if not existing_conv:
+            conv = Conversation(
+                user_id=dist.id,
+                title=conv_item["title"],
+                created_at=conv_item["created_at"],
+            )
+            db.add(conv)
+            db.flush()
+            for msg_item in conv_item["messages"]:
+                db.add(
+                    Message(
+                        conversation_id=conv.id,
+                        role=msg_item["role"],
+                        content=msg_item["content"],
+                        sources=msg_item["sources"],
+                        abstained=msg_item["abstained"],
+                        created_at=msg_item["created_at"],
+                    )
+                )
+
+    db.flush()
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "postgresql":
+        db.execute(
+            text(
+                "SELECT setval('ticket_no_seq', GREATEST("
+                "COALESCE((SELECT MAX(CAST(SUBSTRING(ticket_no FROM 5) AS INTEGER)) FROM tickets WHERE ticket_no ~ '^TKT-[0-9]+$'), 0), 1"
+                "), true)"
+            )
+        )
 
     db.commit()
     return {
@@ -303,6 +553,7 @@ def seed_database(db: Session) -> dict[str, int]:
         "products": len(products_by_name),
         "onboarding_steps": len(steps_by_order),
         "tickets": len(seed_tickets),
+        "conversations": len(seed_conversations),
     }
 
 

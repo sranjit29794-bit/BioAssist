@@ -24,25 +24,26 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Auth | `logout` | `POST /auth/logout` | `{ detail }` |
 | Distributor Dashboard | `getDistributorOverview` | `GET /distributor/overview` | `{ open_tickets, onboarding_percent, documents_pending, questions_asked, sparks, recent_tickets, steps, next_step }` |
 | Chat | `listConversations` | `GET /chat/conversations` | `{ items }` |
-| Chat | `listMessages` | `GET /chat/conversations/{id}/messages` | `{ items }` |
+| Chat | `listMessages` | `GET /chat/conversations/{id}/messages` (also `GET /chat/conversations/{id}`) | `{ items }` (`/{id}` also returns metadata + `messages`) |
 | Chat | `createConversation` | `POST /chat/conversations` | `conversation` |
-| Chat | `askQuestion` | `POST /chat/query` | `{ conversation_id, answer, sources: [{ document, page, snippet }], abstained, suggest_ticket }` |
+| Chat | `askQuestion` | `POST /chat/query` | `{ id, conversation_id, answer, content, sources: [{ document, doc_title, page, snippet }], abstained, suggest_ticket, used_fallback, created_at }` |
 | Products | `listProducts` | `GET /products?q=&category=&status=` | `{ items, total }` |
 | Products | `listCategories` | `GET /products/categories` | `{ items }` |
 | Products | `getProduct` | `GET /products/{id}` | `product` |
-| Products | `createProduct` | `POST /products` | `product` |
-| Products | `updateProduct` | `PATCH /products/{id}` | `product` |
-| Products | `deleteProduct` | `DELETE /products/{id}` | `{ detail }` |
-| Onboarding | `getOnboarding` | `GET /onboarding` | `{ steps, percent_complete, next_step }` |
-| Onboarding | `completeStep` | `POST /onboarding/steps/{step_id}/complete` | `{ steps, percent_complete, next_step }` |
+| Products | `createProduct` | `POST /products` (also `/admin/products`) | `product` |
+| Products | `updateProduct` | `PATCH /products/{id}` (also `PUT`, `/admin/products/{id}`) | `product` |
+| Products | `deleteProduct` | `DELETE /products/{id}` (also `/admin/products/{id}`) | `{ deleted, id }` |
+| Onboarding | `getOnboarding` | `GET /onboarding` (also `/onboarding/checklist`) | `{ steps, percent_complete, progress_percent, next_step }` |
+| Onboarding | `completeStep` | `POST /onboarding/steps/{step_id}/complete` (also `PUT /onboarding/steps/{id}`) | `{ steps, percent_complete, progress_percent, next_step }` |
 | Documents | `listDocuments` | `GET /documents` | `{ items }` |
 | Documents | `analyzeDocument` | `POST /documents/analyse` (`multipart/form-data`) | `document` (`{ id, name, doc_type, status, size_kb, uploaded_at, fields }`) |
-| Tickets | `listTickets` | `GET /tickets?status=&priority=&category=` | `{ items }` |
-| Tickets | `getTicket` | `GET /tickets/{id}` | `ticket` |
-| Tickets | `createTicket` | `POST /tickets` | `ticket` |
+| Tickets | `listTickets` | `GET /tickets?status=&priority=&category=` (also `GET /admin/tickets`) | `{ items, total }` |
+| Tickets | `getTicket` | `GET /tickets/{id}` (also `GET /admin/tickets/{id}`) | `ticket` |
+| Tickets | `createTicket` | `POST /tickets` (JSON or `multipart/form-data`) | `ticket` |
 | Tickets | `addComment` | `POST /tickets/{id}/comments` | `comment` |
-| Tickets | `updateTicket` | `PATCH /tickets/{id}` | `ticket` |
+| Tickets | `updateTicket` | `PATCH /tickets/{id}` (also `PUT`, `/admin/tickets/{id}`) | `ticket` |
 | Tickets | `addSupportReply` | `POST /tickets/{id}/replies` | `ticket` |
+| Files | — | `GET /files/{kind}/{id}/{name}` | Protected binary file download (owner or `ADMIN`) |
 | Admin | `getAdminOverview` | `GET /admin/overview` | `{ stats, trends, sparks, questions_per_day, tickets_by_category, latest_tickets, system_health }` |
 | Admin | `listDistributors` | `GET /admin/distributors?status=` | `{ items }` |
 | Admin | `createDistributor` | `POST /admin/distributors` | `{ distributor, temporary_password }` (body: `{ name, email, company, city? }`, `201`; duplicate email `409`) |

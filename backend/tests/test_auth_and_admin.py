@@ -166,7 +166,7 @@ def test_admin_create_update_reset_and_duplicate_email(client: TestClient) -> No
     list_res = client.get("/api/admin/distributors", headers=admin_headers)
     assert list_res.status_code == 200
     _assert_no_password_hash(list_res.json())
-    assert len(list_res.json()["items"]) == 2
+    assert len(list_res.json()["items"]) == 5
 
     create_res = client.post(
         "/api/admin/distributors",
