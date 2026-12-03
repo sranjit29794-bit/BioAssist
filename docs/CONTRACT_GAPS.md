@@ -30,3 +30,12 @@ This document records every integration or field mismatch between the standalone
 
 - **Gap**: `base44/entities/User.jsonc` used `"admin"` / `"user"` whereas the portals require `"ADMIN"` / `"DISTRIBUTOR"`.
 - **Adapter behavior**: `normalizeRole()` in `src/mocks/auth.js` and `src/api/auth.js` maps `"admin"` -> `"ADMIN"` and `"user"` / `"distributor"` -> `"DISTRIBUTOR"` (case-insensitive).
+
+## 6. Backend Phase A Schema vs. Frontend UI Fields
+
+- **Distributors (`users` vs `src/api/admin.js` / `Distributors.jsx`)**:
+  - Frontend calls `PATCH /admin/distributors/{id}` with `{ status: "active" | "inactive" }` and `{ city }`, whereas the backend spec defines `PUT /admin/distributors/{id}` with `{ name, company, is_active }` and the `users` table has no `city` column.
+  - Backend workaround (without altering `frontend/`): `routers/admin_users.py` accepts both `PUT` and `PATCH`, accepts both `is_active` and `status`, maps `is_active` -> `status` and `created_at` -> `joined_at`, and returns `city: "—"`.
+- **Products, Tickets, and Knowledge Documents**:
+  - Frontend mock shapes include `sku`, `summary`, `tests_per_hour`, `sample_capacity`, `launch_date` on products; `chunks`, `file_name`, `size_kb`, `pages`, `indexed_at` on knowledge manuals; and `distributor_name`, `product_name`, `updated_at`, `timeline`, `thread` on tickets. Phase B/C routers will either compute/join these fields or add adapter mappings.
+
