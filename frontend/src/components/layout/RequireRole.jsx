@@ -27,6 +27,10 @@ export default function RequireRole({ role, children }) {
       navigate({ to: "/login", replace: true });
       return;
     }
+    if (user.must_change_password) {
+      navigate({ to: "/change-password", replace: true });
+      return;
+    }
     if (role && user.role !== role) {
       navigate({ to: "/forbidden", replace: true });
     }
@@ -34,6 +38,7 @@ export default function RequireRole({ role, children }) {
 
   if (loading) return <Booting />;
   if (!user) return null;
+  if (user.must_change_password) return null;
   if (role && user.role !== role) return null;
 
   return children;

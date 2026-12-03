@@ -9,10 +9,14 @@ export function normalizeRole(role) {
 
 function normalizeUser(user) {
   if (!user) return user;
-  return { ...user, role: normalizeRole(user.role) };
+  return {
+    ...user,
+    role: normalizeRole(user.role),
+    must_change_password: Boolean(user.must_change_password),
+  };
 }
 
-/** POST /auth/login -> { token, user: { id, name, email, role, company } } */
+/** POST /auth/login -> { token, user: { id, name, email, role, company, must_change_password } } */
 export async function login({ email, password }) {
   if (USE_MOCK) {
     await randomDelay();
@@ -31,6 +35,17 @@ export async function me() {
   }
   const { data } = await http.get("/auth/me");
   return normalizeUser(data);
+}
+
+/** POST /auth/change-password -> { token, user } (fresh token, must_change_password=false) */
+export async function changePassword({ current_password, new_password }) {
+  if (USE_MOCK) {
+    await randomDelay(300, 600);
+    const session = await mockAuth.changePassword({ current_password, new_password });
+    return { ...session, user: normalizeUser(session.user) };
+  }
+  const { data } = await http.post("/auth/change-password", { current_password, new_password });
+  return { ...data, user: normalizeUser(data?.user) };
 }
 
 export async function logout() {

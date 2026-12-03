@@ -53,7 +53,7 @@ export default function LoginForm() {
     setSubmitting(true);
     try {
       const user = await login(payload);
-      navigate({ to: homeForRole(user.role) });
+      navigate({ to: user.must_change_password ? "/change-password" : homeForRole(user.role) });
     } catch (error) {
       setFormError(unwrapError(error));
       setSubmitting(false);

@@ -8,7 +8,8 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 - Auth header: `Authorization: Bearer <token>` (attached automatically from `localStorage["bioassist.session"]`).
 - Error responses:
   - `401` (non-login endpoints): clears session and redirects to `/login`.
-  - `403`: redirects to `/forbidden`.
+  - `403` with `{ "detail": "password_change_required" }`: updates local `must_change_password` flag and redirects to `/change-password`.
+  - `403` (all other cases): redirects to `/forbidden`.
   - `422`: `{ "detail": [{ "loc": ["body", "<field>"], "msg": "<message>" }] }`.
   - Other errors: `{ "detail": "<message>" }`.
 
@@ -16,8 +17,9 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 
 | Area | Function | Method & Path | Response Shape |
 | --- | --- | --- | --- |
-| Auth | `login` | `POST /auth/login` | `{ token, user: { id, name, email, role, company } }` (`role`: `DISTRIBUTOR` \| `ADMIN`) |
+| Auth | `login` | `POST /auth/login` | `{ token, user: { id, name, email, role, company, must_change_password } }` (`role`: `DISTRIBUTOR` \| `ADMIN`) |
 | Auth | `me` | `GET /auth/me` | `user` |
+| Auth | `changePassword` | `POST /auth/change-password` | `{ token, user }` (body: `{ current_password, new_password }`; returns fresh token with `must_change_password: false`) |
 | Auth | `logout` | `POST /auth/logout` | `{ detail }` |
 | Distributor Dashboard | `getDistributorOverview` | `GET /distributor/overview` | `{ open_tickets, onboarding_percent, documents_pending, questions_asked, sparks, recent_tickets, steps, next_step }` |
 | Chat | `listConversations` | `GET /chat/conversations` | `{ items }` |
@@ -42,8 +44,9 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Tickets | `addSupportReply` | `POST /tickets/{id}/replies` | `ticket` |
 | Admin | `getAdminOverview` | `GET /admin/overview` | `{ stats, trends, sparks, questions_per_day, tickets_by_category, latest_tickets, system_health }` |
 | Admin | `listDistributors` | `GET /admin/distributors?status=` | `{ items }` |
-| Admin | `createDistributor` | `POST /admin/distributors` | `distributor` |
+| Admin | `createDistributor` | `POST /admin/distributors` | `{ distributor, temporary_password }` (body: `{ name, email, company, city? }`) |
 | Admin | `updateDistributor` | `PATCH /admin/distributors/{id}` | `distributor` |
+| Admin | `resetDistributorPassword` | `POST /admin/distributors/{id}/reset-password` | `{ temporary_password }` |
 | Admin | `listManuals` | `GET /admin/knowledge` | `{ items }` |
 | Admin | `uploadManual` | `POST /admin/knowledge` (`multipart/form-data`) | `manual` |
 | Admin | `deleteManual` | `DELETE /admin/knowledge/{id}` | `{ detail }` |

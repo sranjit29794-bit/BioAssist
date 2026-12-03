@@ -10,6 +10,9 @@ export const Route = createFileRoute("/_authed")({
     if (!session?.token) {
       throw redirect({ to: "/login", replace: true });
     }
+    if (session?.user?.must_change_password) {
+      throw redirect({ to: "/change-password", replace: true });
+    }
   },
   errorComponent: DefaultCatchBoundary,
   component: AuthedLayout,

@@ -1,5 +1,6 @@
 import { http, USE_MOCK } from "./client";
-import { randomDelay } from "@/mocks";
+import { mockError, randomDelay } from "@/mocks";
+import { setMockUserTemporaryPassword } from "@/mocks/auth";
 import {
   mockDistributors,
   mockManuals,
@@ -83,10 +84,24 @@ export async function listDistributors({ status } = {}) {
   return data;
 }
 
-/** POST /admin/distributors */
+function generateTempPassword() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  let out = "Tmp";
+  for (let i = 0; i < 4; i += 1) {
+    out += letters[Math.floor(Math.random() * letters.length)];
+  }
+  for (let i = 0; i < 3; i += 1) {
+    out += digits[Math.floor(Math.random() * digits.length)];
+  }
+  return out;
+}
+
+/** POST /admin/distributors -> { distributor, temporary_password } */
 export async function createDistributor({ name, email, company, city }) {
   if (USE_MOCK) {
     await randomDelay(300, 600);
+    const temporary_password = generateTempPassword();
     const distributor = {
       id: `dstr_${Date.now()}`,
       name,
@@ -100,9 +115,29 @@ export async function createDistributor({ name, email, company, city }) {
     };
     mockDistributors.unshift(distributor);
     persistMockData.distributors();
-    return distributor;
+    setMockUserTemporaryPassword({ name, email, company, temporary_password });
+    return { distributor, temporary_password };
   }
   const { data } = await http.post("/admin/distributors", { name, email, company, city });
+  return data;
+}
+
+/** POST /admin/distributors/{id}/reset-password -> { temporary_password } */
+export async function resetDistributorPassword(id) {
+  if (USE_MOCK) {
+    await randomDelay(300, 600);
+    const distributor = mockDistributors.find((item) => item.id === id);
+    if (!distributor) throw mockError("Distributor not found", 404);
+    const temporary_password = generateTempPassword();
+    setMockUserTemporaryPassword({
+      name: distributor.name,
+      email: distributor.email,
+      company: distributor.company,
+      temporary_password,
+    });
+    return { temporary_password };
+  }
+  const { data } = await http.post(`/admin/distributors/${id}/reset-password`);
   return data;
 }
 

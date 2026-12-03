@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Power, Users } from "lucide-react";
+import { Check, Copy, KeyRound, Pencil, Plus, Power, Users } from "lucide-react";
 import Avatar from "@/components/kit/Avatar";
 import Badge, { STATUS_TONES } from "@/components/kit/Badge";
+import Button from "@/components/kit/Button";
 import ConfirmDialog from "@/components/kit/ConfirmDialog";
 import DataTable from "@/components/kit/DataTable";
 import ErrorState from "@/components/kit/ErrorState";
+import Modal from "@/components/kit/Modal";
 import ProgressBar from "@/components/kit/ProgressBar";
 import SearchInput from "@/components/kit/SearchInput";
 import Tabs from "@/components/kit/Tabs";
 import toast from "@/components/kit/toast";
 import PageHeader from "@/components/layout/PageHeader";
 import DistributorForm from "@/components/admin/distributors/DistributorForm";
-import { listDistributors, updateDistributor } from "@/api/admin";
+import { listDistributors, resetDistributorPassword, updateDistributor } from "@/api/admin";
 import { unwrapError } from "@/api/client";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,9 @@ export default function Distributors() {
   const [editing, setEditing] = useState(null);
   const [pending, setPending] = useState(null);
   const [toggling, setToggling] = useState(false);
+  const [tempCredential, setTempCredential] = useState(null);
+  const [resettingId, setResettingId] = useState(null);
+  const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -70,6 +75,30 @@ export default function Distributors() {
   const openEdit = (row) => {
     setEditing(row);
     setFormOpen(true);
+  };
+
+  const handleResetPassword = async (row) => {
+    setResettingId(row.id);
+    setCopied(false);
+    try {
+      const { temporary_password } = await resetDistributorPassword(row.id);
+      setTempCredential({ name: row.name, email: row.email, company: row.company, temporary_password });
+    } catch (err) {
+      toast.error("Could not reset password", unwrapError(err));
+    } finally {
+      setResettingId(null);
+    }
+  };
+
+  const copyTempPassword = async () => {
+    if (!tempCredential?.temporary_password) return;
+    try {
+      await navigator.clipboard.writeText(tempCredential.temporary_password);
+      setCopied(true);
+      toast.success("Copied", "Temporary password copied to clipboard.");
+    } catch {
+      toast.info("Copy unavailable", "Select and copy the temporary password manually.");
+    }
   };
 
   const confirmToggle = async () => {
@@ -152,6 +181,16 @@ export default function Distributors() {
       align: "right",
       render: (row) => (
         <div className="flex items-center justify-end gap-1">
+          <button
+            type="button"
+            onClick={() => handleResetPassword(row)}
+            disabled={resettingId === row.id}
+            aria-label={`Reset password for ${row.name}`}
+            title="Reset password"
+            className={cn(iconButton, resettingId === row.id && "opacity-50")}
+          >
+            <KeyRound className="size-3.5" aria-hidden="true" />
+          </button>
           <button type="button" onClick={() => openEdit(row)} aria-label={`Edit ${row.name}`} className={iconButton}>
             <Pencil className="size-3.5" aria-hidden="true" />
           </button>
@@ -218,8 +257,62 @@ export default function Distributors() {
         open={formOpen}
         distributor={editing}
         onOpenChange={setFormOpen}
-        onSaved={refresh}
+        onSaved={(created) => {
+          refresh();
+          if (created?.temporary_password) {
+            setCopied(false);
+            setTempCredential({
+              name: created.distributor?.name,
+              email: created.distributor?.email,
+              company: created.distributor?.company,
+              temporary_password: created.temporary_password,
+            });
+          }
+        }}
       />
+
+      <Modal
+        open={Boolean(tempCredential)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTempCredential(null);
+            setCopied(false);
+          }
+        }}
+        title="Temporary password"
+        description={
+          tempCredential ? `Credentials for ${tempCredential.name} (${tempCredential.email})` : ""
+        }
+        size="sm"
+        footer={
+          <Button
+            size="sm"
+            onClick={() => {
+              setTempCredential(null);
+              setCopied(false);
+            }}
+          >
+            Done
+          </Button>
+        }
+      >
+        {tempCredential && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-canvas px-3 py-2.5">
+              <code className="font-mono text-[14px] font-semibold tracking-wide text-ink">
+                {tempCredential.temporary_password}
+              </code>
+              <Button type="button" variant="secondary" size="sm" onClick={copyTempPassword}>
+                {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <p className="text-[12.5px] leading-relaxed text-ink/60">
+              Share this with the distributor. It will not be shown again.
+            </p>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(pending)}

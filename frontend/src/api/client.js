@@ -1,5 +1,5 @@
 import axios from "axios";
-import { clearSession, getToken } from "@/lib/session";
+import { clearSession, getToken, readSession, writeSession } from "@/lib/session";
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api";
@@ -40,7 +40,15 @@ http.interceptors.response.use(
     }
 
     if (status === 403 && !isLogin) {
-      redirectTo("/forbidden");
+      if (error?.response?.data?.detail === "password_change_required") {
+        const session = readSession();
+        if (session?.user) {
+          writeSession({ ...session, user: { ...session.user, must_change_password: true } });
+        }
+        redirectTo("/change-password");
+      } else {
+        redirectTo("/forbidden");
+      }
     }
 
     return Promise.reject(error);

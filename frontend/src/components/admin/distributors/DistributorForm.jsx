@@ -48,14 +48,15 @@ export default function DistributorForm({ open, distributor, onOpenChange, onSav
         company: form.company.trim(),
         city: form.city.trim(),
       };
+      let result;
       if (editing) {
         await updateDistributor(distributor.id, payload);
         toast.success("Distributor updated", `${payload.company} saved.`);
       } else {
-        await createDistributor(payload);
+        result = await createDistributor(payload);
         toast.success("Distributor added", `${payload.company} can start onboarding.`);
       }
-      onSaved?.();
+      onSaved?.(result);
       onOpenChange(false);
     } catch (error) {
       setErrors((prev) => ({ ...prev, ...fieldErrors(error) }));
