@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build & framework caches
+dist/
+build/
+.output/
+.vinxi/
+.tanstack/
+.vite/
+coverage/
+*.local
+
+# Environment files
+.env
+.env.*
+!.env.example

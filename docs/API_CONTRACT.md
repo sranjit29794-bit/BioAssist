@@ -1,0 +1,51 @@
+# BioAssist AI — Backend API Contract
+
+All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8000/api`) using `snake_case` JSON fields, string IDs, and ISO-8601 UTC timestamps.
+
+## Transport & Auth
+
+- Client: `frontend/src/api/client.js` (`axios`, `USE_MOCK` controlled by `VITE_USE_MOCK`, default `true`).
+- Auth header: `Authorization: Bearer <token>` (attached automatically from `localStorage["bioassist.session"]`).
+- Error responses:
+  - `401` (non-login endpoints): clears session and redirects to `/login`.
+  - `403`: redirects to `/forbidden`.
+  - `422`: `{ "detail": [{ "loc": ["body", "<field>"], "msg": "<message>" }] }`.
+  - Other errors: `{ "detail": "<message>" }`.
+
+## Endpoints
+
+| Area | Function | Method & Path | Response Shape |
+| --- | --- | --- | --- |
+| Auth | `login` | `POST /auth/login` | `{ token, user: { id, name, email, role, company } }` (`role`: `DISTRIBUTOR` \| `ADMIN`) |
+| Auth | `me` | `GET /auth/me` | `user` |
+| Auth | `logout` | `POST /auth/logout` | `{ detail }` |
+| Distributor Dashboard | `getDistributorOverview` | `GET /distributor/overview` | `{ open_tickets, onboarding_percent, documents_pending, questions_asked, sparks, recent_tickets, steps, next_step }` |
+| Chat | `listConversations` | `GET /chat/conversations` | `{ items }` |
+| Chat | `listMessages` | `GET /chat/conversations/{id}/messages` | `{ items }` |
+| Chat | `createConversation` | `POST /chat/conversations` | `conversation` |
+| Chat | `askQuestion` | `POST /chat/query` | `{ conversation_id, answer, sources: [{ document, page, snippet }], abstained, suggest_ticket }` |
+| Products | `listProducts` | `GET /products?q=&category=&status=` | `{ items, total }` |
+| Products | `listCategories` | `GET /products/categories` | `{ items }` |
+| Products | `getProduct` | `GET /products/{id}` | `product` |
+| Products | `createProduct` | `POST /products` | `product` |
+| Products | `updateProduct` | `PATCH /products/{id}` | `product` |
+| Products | `deleteProduct` | `DELETE /products/{id}` | `{ detail }` |
+| Onboarding | `getOnboarding` | `GET /onboarding` | `{ steps, percent_complete, next_step }` |
+| Onboarding | `completeStep` | `POST /onboarding/steps/{step_id}/complete` | `{ steps, percent_complete, next_step }` |
+| Documents | `listDocuments` | `GET /documents` | `{ items }` |
+| Documents | `analyzeDocument` | `POST /documents/analyse` (`multipart/form-data`) | `document` (`{ id, name, doc_type, status, size_kb, uploaded_at, fields }`) |
+| Tickets | `listTickets` | `GET /tickets?status=&priority=&category=` | `{ items }` |
+| Tickets | `getTicket` | `GET /tickets/{id}` | `ticket` |
+| Tickets | `createTicket` | `POST /tickets` | `ticket` |
+| Tickets | `addComment` | `POST /tickets/{id}/comments` | `comment` |
+| Tickets | `updateTicket` | `PATCH /tickets/{id}` | `ticket` |
+| Tickets | `addSupportReply` | `POST /tickets/{id}/replies` | `ticket` |
+| Admin | `getAdminOverview` | `GET /admin/overview` | `{ stats, trends, sparks, questions_per_day, tickets_by_category, latest_tickets, system_health }` |
+| Admin | `listDistributors` | `GET /admin/distributors?status=` | `{ items }` |
+| Admin | `createDistributor` | `POST /admin/distributors` | `distributor` |
+| Admin | `updateDistributor` | `PATCH /admin/distributors/{id}` | `distributor` |
+| Admin | `listManuals` | `GET /admin/knowledge` | `{ items }` |
+| Admin | `uploadManual` | `POST /admin/knowledge` (`multipart/form-data`) | `manual` |
+| Admin | `deleteManual` | `DELETE /admin/knowledge/{id}` | `{ detail }` |
+| Admin | `getAnalytics` | `GET /admin/analytics?range=7\|14\|30` | `{ range, questions_over_time, totals, abstain_rate, top_products, resolution, top_unanswered }` |
+| Admin | `listTeam` | `GET /admin/team` | `{ items }` |

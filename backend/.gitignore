@@ -1,0 +1,19 @@
+# Python virtualenvs & caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Runtime data
+uploads/*
+chroma_data/*
+!uploads/.gitkeep
+!chroma_data/.gitkeep
