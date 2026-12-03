@@ -76,3 +76,14 @@ This document records every integration or field mismatch between the standalone
 - **Source & Abstained Message Fields**:
   - Backend stores canonical `{ id, document, doc_title, version, doc_type, page, snippet }` metadata from retrieval chunks, returns both `answer` and `content` on `POST /chat/query`, includes `used_fallback` (for Gemini fallback transparency), and attaches `question` to abstained assistant messages in conversation history so `AbstainedCard.jsx` can prefill `/app/tickets/new` even after reload.
 
+
+## 10. Backend Phase D Knowledge Base & Documents Resolutions (Without Editing `frontend/`)
+
+- **Documents Upload Path (`POST /documents/analyse` vs `/documents/upload`)**:
+  - Frontend `src/api/documents.js` posts to `POST /documents/analyse`, whereas the backend Phase D spec defines `POST /documents/upload`. Both endpoints are exposed pointing to the same handler.
+- **Validation Fields Array (`fields` vs `extracted` / `missing_fields`)**:
+  - `validation_documents` stores `extracted` (dict) and `missing_fields` (list), while `ResultCard.jsx` and `HistoryTable.jsx` expect `fields: [{ label, value, found }]` and `name` (`file_name`). Backend computes and returns `fields` alongside `extracted` and `missing_fields`.
+- **Manuals Chunk Count & UI Polling Metadata (`chunks` vs `chunk_count`)**:
+  - `knowledge_documents` stores `chunk_count`, while `ManualsTable.jsx` renders `manual.chunks`, `manual.file_name`, `manual.product_sku`, `manual.version`, `manual.uploaded_at`, and `PipelineStatus.jsx` displays `manual.error` when `status == "failed"`. Backend returns all of those fields joined with `products`.
+- **File Size Limits (`10 MB` backend vs `25 MB` client check on manuals)**:
+  - `ManualUploadCard.jsx` checks `size > 25 MB` client-side, while Phase D security enforces a strict `10 MB` streaming ceiling (`413`) and PDF magic-byte verification (`%PDF`, `415`) server-side.

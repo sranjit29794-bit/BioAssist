@@ -35,8 +35,9 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Products | `deleteProduct` | `DELETE /products/{id}` (also `/admin/products/{id}`) | `{ deleted, id }` |
 | Onboarding | `getOnboarding` | `GET /onboarding` (also `/onboarding/checklist`) | `{ steps, percent_complete, progress_percent, next_step }` |
 | Onboarding | `completeStep` | `POST /onboarding/steps/{step_id}/complete` (also `PUT /onboarding/steps/{id}`) | `{ steps, percent_complete, progress_percent, next_step }` |
-| Documents | `listDocuments` | `GET /documents` | `{ items }` |
-| Documents | `analyzeDocument` | `POST /documents/analyse` (`multipart/form-data`) | `document` (`{ id, name, doc_type, status, size_kb, uploaded_at, fields }`) |
+| Documents | `listDocuments` | `GET /documents` | `{ items, total }` |
+| Documents | — | `GET /documents/{id}` | `document` (own only; `404` otherwise) |
+| Documents | `analyzeDocument` | `POST /documents/analyse` (`multipart/form-data`, also `POST /documents/upload`) | `document` (`{ id, name, doc_type, status, size_kb, uploaded_at, fields, extracted, missing_fields, url }`) |
 | Tickets | `listTickets` | `GET /tickets?status=&priority=&category=` (also `GET /admin/tickets`) | `{ items, total }` |
 | Tickets | `getTicket` | `GET /tickets/{id}` (also `GET /admin/tickets/{id}`) | `ticket` |
 | Tickets | `createTicket` | `POST /tickets` (JSON or `multipart/form-data`) | `ticket` |
@@ -49,8 +50,8 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Admin | `createDistributor` | `POST /admin/distributors` | `{ distributor, temporary_password }` (body: `{ name, email, company, city? }`, `201`; duplicate email `409`) |
 | Admin | `updateDistributor` | `PUT /admin/distributors/{id}` (also `PATCH`) | `distributor` (body: `{ name?, company?, is_active?, status? }`) |
 | Admin | `resetDistributorPassword` | `POST /admin/distributors/{id}/reset-password` | `{ temporary_password }` |
-| Admin | `listManuals` | `GET /admin/knowledge` | `{ items }` |
-| Admin | `uploadManual` | `POST /admin/knowledge` (`multipart/form-data`) | `manual` |
-| Admin | `deleteManual` | `DELETE /admin/knowledge/{id}` | `{ detail }` |
+| Admin | `listManuals` | `GET /admin/knowledge` (also `GET /admin/knowledge/{id}`) | `{ items, total }` |
+| Admin | `uploadManual` | `POST /admin/knowledge` (`multipart/form-data`: `file`, `product_id`, `title`, `version`) | `manual` (`uploaded` initially; background transitions `processing -> indexed \| failed`) |
+| Admin | `deleteManual` | `DELETE /admin/knowledge/{id}` | `{ deleted, id, detail, warning? }` |
 | Admin | `getAnalytics` | `GET /admin/analytics?range=7\|14\|30` | `{ range, questions_over_time, totals, abstain_rate, top_products, resolution, top_unanswered }` |
 | Admin | `listTeam` | `GET /admin/team` | `{ items }` |

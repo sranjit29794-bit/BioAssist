@@ -4,14 +4,17 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import check_db_connection
+from app.services import knowledge_service
 from app.timing import RequestTimingMiddleware
 from app.routers import (
     admin_analytics,
+    admin_knowledge,
     admin_tickets,
     admin_users,
     auth,
     chat,
     dashboard,
+    documents,
     files,
     onboarding,
     products,
@@ -22,6 +25,7 @@ from app.routers import (
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings.validate_production_security()
+    knowledge_service.mark_interrupted_jobs_failed()
     yield
 
 
@@ -63,6 +67,8 @@ def create_app() -> FastAPI:
     application.include_router(admin_analytics.router, prefix="/api")
     application.include_router(files.router, prefix="/api")
     application.include_router(chat.router, prefix="/api")
+    application.include_router(admin_knowledge.router, prefix="/api")
+    application.include_router(documents.router, prefix="/api")
     return application
 
 

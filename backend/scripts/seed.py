@@ -536,6 +536,115 @@ def seed_database(db: Session) -> dict[str, int]:
                     )
                 )
 
+    seed_manuals = [
+        {
+            "product_id": products_by_name["BA-480 Clinical Chemistry Analyzer"].id,
+            "title": "BA-480 User Manual",
+            "version": "v4.1",
+            "file_path": "manuals/seeded_ba480/BA-480_User_Manual_v4.1.pdf",
+            "status": "indexed",
+            "chunk_count": 412,
+            "uploaded_at": now - timedelta(days=12),
+        },
+        {
+            "product_id": products_by_name["BH-90 Hematology Workstation"].id,
+            "title": "BH-90 User Manual",
+            "version": "v3.0",
+            "file_path": "manuals/seeded_bh90/BH-90_User_Manual_v3.0.pdf",
+            "status": "indexed",
+            "chunk_count": 318,
+            "uploaded_at": now - timedelta(days=9),
+        },
+    ]
+
+    for m_item in seed_manuals:
+        existing_manual = db.scalar(
+            select(KnowledgeDocument).where(
+                KnowledgeDocument.product_id == m_item["product_id"],
+                KnowledgeDocument.title == m_item["title"],
+                KnowledgeDocument.version == m_item["version"],
+            )
+        )
+        if not existing_manual:
+            db.add(
+                KnowledgeDocument(
+                    product_id=m_item["product_id"],
+                    title=m_item["title"],
+                    version=m_item["version"],
+                    file_path=m_item["file_path"],
+                    status=m_item["status"],
+                    chunk_count=m_item["chunk_count"],
+                    uploaded_by=admin.id,
+                    uploaded_at=m_item["uploaded_at"],
+                )
+            )
+
+    seed_documents = [
+        {
+            "doc_type": "GST Certificate",
+            "file_name": "GST_certificate.pdf",
+            "file_path": f"documents/{dist.id}/seeded_gst/GST_certificate.pdf",
+            "extracted": {
+                "company_name": "Medisys West Diagnostics Pvt Ltd",
+                "gstin": "27AABCM1234F1Z5",
+                "registration_date": "2024-04-12",
+                "address": "Plot 14, Hinjawadi Phase 2, Pune 411057",
+            },
+            "missing_fields": [],
+            "status": "complete",
+            "created_at": now - timedelta(days=8),
+        },
+        {
+            "doc_type": "Trade License",
+            "file_name": "Trade_licence_2026.pdf",
+            "file_path": f"documents/{dist.id}/seeded_trade/Trade_licence_2026.pdf",
+            "extracted": {
+                "company_name": "Medisys West Diagnostics Pvt Ltd",
+                "license_number": "PMC/TL/2026/4482",
+                "issue_date": "2026-01-15",
+                "valid_until": "2027-03-31",
+            },
+            "missing_fields": [],
+            "status": "complete",
+            "created_at": now - timedelta(days=6),
+        },
+        {
+            "doc_type": "KYC Form",
+            "file_name": "KYC_form_directors.jpg",
+            "file_path": f"documents/{dist.id}/seeded_kyc/KYC_form_directors.jpg",
+            "extracted": {
+                "company_name": "Medisys West Diagnostics Pvt Ltd",
+                "pan_number": "AABCM1234F",
+                "authorized_signatory": None,
+                "address": None,
+            },
+            "missing_fields": ["authorized_signatory", "address"],
+            "status": "incomplete",
+            "created_at": now - timedelta(days=2),
+        },
+    ]
+
+    for d_item in seed_documents:
+        existing_doc = db.scalar(
+            select(ValidationDocument).where(
+                ValidationDocument.user_id == dist.id,
+                ValidationDocument.file_name == d_item["file_name"],
+            )
+        )
+        if not existing_doc:
+            db.add(
+                ValidationDocument(
+                    user_id=dist.id,
+                    doc_type=d_item["doc_type"],
+                    file_name=d_item["file_name"],
+                    file_path=d_item["file_path"],
+                    extracted=d_item["extracted"],
+                    missing_fields=d_item["missing_fields"],
+                    status=d_item["status"],
+                    created_at=d_item["created_at"],
+                )
+            )
+
     db.flush()
     dialect = db.bind.dialect.name if db.bind is not None else ""
     if dialect == "postgresql":
@@ -554,6 +663,8 @@ def seed_database(db: Session) -> dict[str, int]:
         "onboarding_steps": len(steps_by_order),
         "tickets": len(seed_tickets),
         "conversations": len(seed_conversations),
+        "manuals": len(seed_manuals),
+        "documents": len(seed_documents),
     }
 
 
