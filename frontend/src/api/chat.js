@@ -8,11 +8,15 @@ function mapSource(source, index) {
   const title = source.doc_title || source.document || "Approved manual";
   return {
     id: source.id || `src_${index}`,
+    doc_id: source.doc_id || null,
     document: source.document || title,
     doc_title: title,
     version: source.version || "v1.0",
     doc_type: source.doc_type || "Manual",
     page: source.page ?? 1,
+    section_heading: source.section_heading || null,
+    product_id: source.product_id || null,
+    product_name: source.product_name || null,
     snippet: source.snippet || "",
   };
 }
@@ -69,8 +73,8 @@ export async function createConversation(title = "New chat") {
   return data;
 }
 
-/** POST /chat/query -> { conversation_id, answer, sources:[{document,page,snippet}], abstained, suggest_ticket } */
-export async function askQuestion({ question, conversation_id }) {
+/** POST /chat/query -> { conversation_id, answer, sources:[{document,page,snippet}], product_id, abstained, suggest_ticket } */
+export async function askQuestion({ question, conversation_id, product_id = null }) {
   if (USE_MOCK) {
     await randomDelay(300, 600);
     const result = mockAnswer(question);
@@ -109,13 +113,17 @@ export async function askQuestion({ question, conversation_id }) {
     return assistant;
   }
 
-  const { data } = await http.post("/chat/query", { question, conversation_id });
+  const payload = { question, conversation_id };
+  if (product_id) payload.product_id = product_id;
+  const { data } = await http.post("/chat/query", payload);
   const answerText = data?.answer ?? data?.content ?? "";
   return {
     ...data,
     conversation_id: data?.conversation_id ?? conversation_id,
     answer: answerText,
     content: data?.content ?? answerText,
+    product_id: data?.product_id ?? product_id,
+    product_name: data?.product_name ?? null,
     abstained: Boolean(data?.abstained),
     suggest_ticket: Boolean(data?.suggest_ticket),
     sources: (data?.sources || []).map(mapSource),

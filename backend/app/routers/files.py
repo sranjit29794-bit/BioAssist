@@ -1,14 +1,16 @@
 import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
 from app.models.knowledge import KnowledgeDocument
+from app.models.product import Product
+from app.models.product_video import ProductVideo
 from app.models.ticket import Ticket
 from app.models.user import User
 from app.models.validation import ValidationDocument
@@ -52,7 +54,7 @@ def download_manual_file(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> FileResponse:
-    """Serve stored product manual PDFs to ADMIN users only."""
+    """Serve stored product manual PDFs via /files/manuals to ADMIN users only."""
     if current_user.role != "ADMIN":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
@@ -62,6 +64,73 @@ def download_manual_file(
 
     path = get_storage().resolve_local_path("manuals", doc.id, file_name)
     return _file_response(path)
+
+
+@router.get("/videos/{product_id}/{file_name}")
+def stream_local_product_video(
+    product_id: str,
+    file_name: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Stream local product instructional video with HTTP Byte Range support for <video> players."""
+    product = db.get(Product, product_id)
+    if not product or (current_user.role != "ADMIN" and product.status != "active"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+
+    video = db.scalar(select(ProductVideo).where(ProductVideo.product_id == product.id))
+    if not video or video.storage_backend != "local" or Path(video.storage_path).name != file_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+
+    path = get_storage().resolve_local_path("videos", product.id, file_name)
+    file_size = path.stat().st_size
+    media_type = video.mime_type or "video/mp4"
+    range_header = request.headers.get("range")
+
+    if range_header and range_header.startswith("bytes="):
+        try:
+            byte_range = range_header.replace("bytes=", "").split(",")[0].strip()
+            start_str, end_str = byte_range.split("-", 1)
+            start = int(start_str) if start_str else 0
+            end = int(end_str) if end_str else file_size - 1
+            start = max(0, min(start, file_size - 1))
+            end = max(start, min(end, file_size - 1))
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
+
+        chunk_len = end - start + 1
+
+        def _iter_range():
+            with open(path, "rb") as fh:
+                fh.seek(start)
+                remaining = chunk_len
+                while remaining > 0:
+                    data = fh.read(min(256 * 1024, remaining))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(
+            _iter_range(),
+            status_code=status.HTTP_206_PARTIAL_CONTENT,
+            media_type=media_type,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(chunk_len),
+                "Content-Disposition": f'inline; filename="{video.original_filename}"',
+            },
+        )
+
+    return FileResponse(
+        path=path,
+        media_type=media_type,
+        filename=video.original_filename,
+        content_disposition_type="inline",
+        headers={"Accept-Ranges": "bytes"},
+    )
 
 
 @router.get("/documents/{user_id}/{doc_id}/{file_name}")

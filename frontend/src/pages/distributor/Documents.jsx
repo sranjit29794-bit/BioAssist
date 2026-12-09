@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearch } from "@tanstack/react-router";
 import { FileText, ScanLine } from "lucide-react";
 import { Card } from "@/components/kit/Card";
 import ErrorState from "@/components/kit/ErrorState";
@@ -11,13 +12,17 @@ import ResultCard from "@/components/distributor/documents/ResultCard";
 import UploadCard from "@/components/distributor/documents/UploadCard";
 import { analyzeDocument, listDocuments } from "@/api/documents";
 import { unwrapError } from "@/api/client";
+import { DOCUMENT_TYPES } from "@/lib/documentTypes";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default function Documents() {
+  const { type: preselectedType } = useSearch({ from: "/_authed/app/documents" });
+  const initialType = DOCUMENT_TYPES.includes(preselectedType) ? preselectedType : "GST Certificate";
+
   const [history, setHistory] = useState([]);
   const [file, setFile] = useState(null);
-  const [docType, setDocType] = useState("GST Certificate");
+  const [docType, setDocType] = useState(initialType);
   const [stage, setStage] = useState("idle");
   const [progress, setProgress] = useState(0);
   const [activeStep, setActiveStep] = useState(0);
@@ -25,6 +30,12 @@ export default function Documents() {
   const [historyError, setHistoryError] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyKey, setHistoryKey] = useState(0);
+
+  useEffect(() => {
+    if (preselectedType && DOCUMENT_TYPES.includes(preselectedType)) {
+      setDocType(preselectedType);
+    }
+  }, [preselectedType]);
 
   useEffect(() => {
     let active = true;

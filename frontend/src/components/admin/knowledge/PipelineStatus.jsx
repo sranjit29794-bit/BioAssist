@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment } from "react";
 import { Check, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -8,27 +8,30 @@ const STEPS = [
   { key: "indexed", label: "Indexed" },
 ];
 
-const SUB_STAGES = ["Extracting text", "Chunking", "Embedding", "Storing"];
+const SUB_STAGES = [
+  { key: "extracting", label: "Extracting" },
+  { key: "chunking", label: "Chunking" },
+  { key: "embedding", label: "Embedding" },
+  { key: "indexing", label: "Indexing" },
+];
 
-const CURRENT_INDEX = { uploaded: 0, processing: 1, indexed: 2, failed: 1 };
+const ACTIVE_SUB_INDEX = {
+  extracting: 0,
+  chunking: 1,
+  embedding: 2,
+  indexing: 3,
+  processing: 0,
+};
 
 export default function PipelineStatus({ manual }) {
-  const status = manual.status || "uploaded";
+  const status = (manual.status || "uploaded").toLowerCase();
   const failed = status === "failed";
-  const current = CURRENT_INDEX[status] ?? 0;
-  const [stage, setStage] = useState(0);
-
-  useEffect(() => {
-    if (status !== "processing") return undefined;
-    setStage(0);
-    const id = setInterval(() => {
-      setStage((value) => Math.min(value + 1, SUB_STAGES.length - 1));
-    }, 1500);
-    return () => clearInterval(id);
-  }, [status]);
+  const inProgress = status in ACTIVE_SUB_INDEX;
+  const current = status === "indexed" ? 2 : inProgress || failed ? 1 : 0;
+  const activeSubIndex = ACTIVE_SUB_INDEX[status] ?? -1;
 
   return (
-    <div className="min-w-[196px]">
+    <div className="min-w-[210px]">
       <div className="flex items-start">
         {STEPS.map((step, index) => {
           const done = status === "indexed" || index < current;
@@ -44,7 +47,7 @@ export default function PipelineStatus({ manual }) {
                   aria-hidden="true"
                 />
               )}
-              <span className="flex w-[54px] shrink-0 flex-col items-center gap-1">
+              <span className="flex w-[58px] shrink-0 flex-col items-center gap-1">
                 <span
                   className={cn(
                     "flex size-[13px] items-center justify-center rounded-full border",
@@ -68,11 +71,7 @@ export default function PipelineStatus({ manual }) {
                 <span
                   className={cn(
                     "text-[8.5px] font-medium uppercase tracking-[0.06em]",
-                    isFailed
-                      ? "text-danger"
-                      : reached
-                        ? "text-ink/60"
-                        : "text-ink/30"
+                    isFailed ? "text-danger" : reached ? "text-ink/60" : "text-ink/30"
                   )}
                 >
                   {isFailed ? "Failed" : step.label}
@@ -83,18 +82,22 @@ export default function PipelineStatus({ manual }) {
         })}
       </div>
 
-      {status === "processing" && (
+      {inProgress && (
         <div className="mt-1.5">
           <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
-            {SUB_STAGES.map((label, index) => (
-              <span key={label} className="flex items-center gap-1">
+            {SUB_STAGES.map((stage, index) => (
+              <span key={stage.key} className="flex items-center gap-1">
                 <span
                   className={cn(
                     "text-[8.5px] font-medium",
-                    index < stage ? "text-ink/35" : index === stage ? "text-brand" : "text-ink/20"
+                    index < activeSubIndex
+                      ? "text-ink/40"
+                      : index === activeSubIndex
+                        ? "text-brand"
+                        : "text-ink/25"
                   )}
                 >
-                  {label}
+                  {stage.label}
                 </span>
                 {index < SUB_STAGES.length - 1 && (
                   <ChevronRight className="size-2 text-ink/20" aria-hidden="true" />

@@ -46,13 +46,23 @@ export async function getProduct(id) {
 const truncate = (text = "", max = 110) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** POST /products */
-export async function createProduct({ name, sku, category, description, specs = [] }) {
+export async function createProduct({
+  name,
+  sku,
+  model_number = null,
+  manufacturer = null,
+  category,
+  description = "",
+  specs = [],
+}) {
   if (USE_MOCK) {
     await randomDelay(300, 600);
     const product = {
       id: `prd_${Date.now()}`,
       sku,
       name,
+      model_number,
+      manufacturer,
       category,
       status: "active",
       summary: truncate(description),
@@ -67,8 +77,31 @@ export async function createProduct({ name, sku, category, description, specs = 
     persistMockData.products();
     return product;
   }
-  const { data } = await http.post("/products", { name, sku, category, description, specs });
+  const { data } = await http.post("/products", {
+    name,
+    sku: sku || null,
+    model_number: model_number || null,
+    manufacturer: manufacturer || null,
+    category,
+    description,
+    specs,
+  });
   return data;
+}
+
+/** GET /products/{id}/video */
+export async function getProductVideo(productId) {
+  const { data } = await http.get(`/products/${productId}/video`);
+  return data;
+}
+
+/** Fetch an authenticated backend media file as a local Object URL (when using local storage fallback) */
+export async function fetchProtectedMediaUrl(url) {
+  if (!url) return "";
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+  const apiRel = url.startsWith("/api/") ? url.slice(4) : url;
+  const response = await http.get(apiRel, { responseType: "blob" });
+  return URL.createObjectURL(response.data);
 }
 
 /** PATCH /products/{id} */

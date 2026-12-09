@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from pathlib import Path
-import re
 
 from fastapi import HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -11,14 +10,15 @@ from sqlalchemy.orm import Session
 from app.ai import ocr
 from app.models.user import User, new_uuid, utc_now
 from app.models.validation import ValidationDocument
-from app.schemas.document import DocumentFieldOut, ValidationDocumentOut
+from app.schemas.document import DocumentFieldOut, OnboardingSummaryOut, ValidationDocumentOut
+from app.services import onboarding_service
 from app.storage import get_storage
 from app.storage.base import ALLOWED_EXTENSIONS
 
 logger = logging.getLogger("bioassist.documents")
 
 ALLOWED_DOC_TYPES = tuple(ocr.MANDATORY_FIELDS.keys())
-OCR_TIMEOUT_SECONDS = 60.0
+OCR_TIMEOUT_SECONDS = 120.0
 
 _FIELD_LABELS: dict[str, str] = {
     "company_name": "Company name",
@@ -34,8 +34,6 @@ _FIELD_LABELS: dict[str, str] = {
     "signatory_name": "Signatory name",
     "signature": "Signature",
 }
-
-_PREFIX_RE = re.compile(r"^[0-9a-f]{12}_(.+)$")
 
 
 def _resolve_size_kb(file_path: str) -> int:
@@ -62,22 +60,38 @@ def _build_ui_fields(doc_type: str, extracted: dict) -> list[DocumentFieldOut]:
     return items
 
 
-def serialize_document(doc: ValidationDocument) -> ValidationDocumentOut:
-    """Serialize ValidationDocument with UI fields list (`label`, `value`, `found`) and raw maps."""
+def serialize_document(
+    doc: ValidationDocument,
+    *,
+    detected_type: str | None = None,
+    onboarding: OnboardingSummaryOut | None = None,
+) -> ValidationDocumentOut:
+    """Serialize ValidationDocument with UI fields list, status/reason/message, and onboarding summary."""
     stored_name = Path(doc.file_path).name
     extracted = dict(doc.extracted or {})
     missing = list(doc.missing_fields or [])
+    reason = doc.reason
+    message = doc.message
+    if doc.status == "incomplete" and reason is None:
+        reason = "missing_fields"
+        if not message and missing:
+            message = "Required fields are missing. Please upload a corrected document."
+
     return ValidationDocumentOut(
         id=doc.id,
         name=doc.file_name,
         doc_type=doc.doc_type,
         status=doc.status,  # type: ignore[arg-type]
+        reason=reason,  # type: ignore[arg-type]
+        message=message,
+        detected_type=detected_type,
         size_kb=_resolve_size_kb(doc.file_path),
         uploaded_at=doc.created_at,
         fields=_build_ui_fields(doc.doc_type, extracted),
         extracted=extracted,
         missing_fields=missing,
         url=f"/api/files/documents/{doc.user_id}/{doc.id}/{stored_name}",
+        onboarding=onboarding,
     )
 
 
@@ -111,7 +125,7 @@ async def upload_and_validate_document(
     upload: UploadFile,
     doc_type: str,
 ) -> ValidationDocumentOut:
-    """Save compliance upload, run OCR validation in a threadpool with 60s timeout, and store result."""
+    """Save compliance upload, run OCR validation in a threadpool (120s timeout), and sync onboarding."""
     clean_type = (doc_type or "").strip()
     if clean_type not in ocr.MANDATORY_FIELDS:
         raise HTTPException(
@@ -138,20 +152,32 @@ async def upload_and_validate_document(
         storage.delete_relative_path(saved.relative_path)
         logger.warning("OCR validation timed out for doc %s", doc_id)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Document analysis timed out.",
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Document analysis timed out. Please try a clearer or smaller PDF/image.",
         )
     except Exception as exc:
         storage.delete_relative_path(saved.relative_path)
         logger.warning("OCR validation failed for doc %s: %s", doc_id, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Document analysis failed.",
+            detail=f"Document analysis failed ({type(exc).__name__}).",
         )
 
     extracted = dict(result.get("extracted") or {})
     missing_fields = list(result.get("missing_fields") or [])
-    doc_status = "complete" if result.get("status") == "complete" and not missing_fields else "incomplete"
+    raw_status = str(result.get("status") or "incomplete")
+    if raw_status == "rejected":
+        doc_status = "rejected"
+    elif raw_status == "complete" and not missing_fields:
+        doc_status = "complete"
+    else:
+        doc_status = "incomplete"
+
+    reason = result.get("reason")
+    if reason is None and doc_status == "incomplete":
+        reason = "unreadable" if result.get("error") else "missing_fields"
+    message = result.get("message")
+    detected_type = result.get("detected_type")
 
     doc = ValidationDocument(
         id=doc_id,
@@ -162,6 +188,8 @@ async def upload_and_validate_document(
         extracted=extracted,
         missing_fields=missing_fields,
         status=doc_status,
+        reason=reason,
+        message=message,
         created_at=utc_now(),
     )
     db.add(doc)
@@ -173,4 +201,14 @@ async def upload_and_validate_document(
         db.rollback()
         raise
 
-    return serialize_document(doc)
+    checklist = onboarding_service.get_checklist(db, user)
+    onboarding_summary = OnboardingSummaryOut(
+        progress_percent=checklist.progress_percent,
+        completed_steps=[s.title for s in checklist.steps if s.status == "done"],
+        next_step=checklist.next_step.title if checklist.next_step else None,
+    )
+    return serialize_document(
+        doc,
+        detected_type=detected_type,
+        onboarding=onboarding_summary,
+    )

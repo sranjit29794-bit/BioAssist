@@ -200,8 +200,43 @@ export async function listManuals() {
   return data;
 }
 
+/** POST /admin/knowledge/extract-product (multipart) */
+export async function extractProductFromManual(file) {
+  if (USE_MOCK) {
+    await randomDelay(300, 600);
+    const stem = file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
+    return {
+      file_name: file.name,
+      page_count: 1,
+      extracted: {
+        name: stem,
+        model_number: "",
+        manufacturer: "Biorad Medisys",
+        sku: "",
+        category: "",
+        description: "",
+        specs: [],
+      },
+      existing_categories: [...new Set(mockProducts.map((p) => p.category))],
+    };
+  }
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await http.post("/admin/knowledge/extract-product", form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+
 /** POST /admin/knowledge (multipart) */
-export async function uploadManual({ file, product_id, title, version, onProgress }) {
+export async function uploadManual({
+  file,
+  product_id,
+  title,
+  version,
+  document_type = "Operator Manual",
+  onProgress,
+}) {
   if (USE_MOCK) {
     let uploaded = 0;
     const timer = onProgress
@@ -219,9 +254,12 @@ export async function uploadManual({ file, product_id, title, version, onProgres
     const manual = {
       id: `man_${Date.now()}`,
       title: title?.trim() || file.name.replace(/\.pdf$/i, ""),
+      document_type,
       product_id,
+      product_name: product?.name ?? "Unknown",
       product_sku: product?.sku ?? "—",
       version: version?.trim() || "v1.0",
+      is_active: true,
       file_name: file.name,
       size_kb: Math.max(1, Math.round(file.size / 1024)),
       pages: null,
@@ -240,6 +278,7 @@ export async function uploadManual({ file, product_id, title, version, onProgres
   form.append("product_id", product_id);
   form.append("title", title);
   form.append("version", version);
+  form.append("document_type", document_type);
   const { data } = await http.post("/admin/knowledge", form, {
     headers: { "Content-Type": "multipart/form-data" },
     onUploadProgress: (event) => {
@@ -248,6 +287,36 @@ export async function uploadManual({ file, product_id, title, version, onProgres
       }
     },
   });
+  return data;
+}
+
+/** PATCH /admin/knowledge/{id}/status */
+export async function toggleManualStatus(id, is_active) {
+  if (USE_MOCK) {
+    await randomDelay(200, 400);
+    const manual = mockManuals.find((item) => item.id === id);
+    if (manual) {
+      manual.is_active = Boolean(is_active);
+      persistMockData.manuals();
+    }
+    return manual;
+  }
+  const { data } = await http.patch(`/admin/knowledge/${id}/status`, { is_active });
+  return data;
+}
+
+/** POST /admin/knowledge/{id}/reindex */
+export async function reindexManual(id) {
+  if (USE_MOCK) {
+    await randomDelay(200, 400);
+    const manual = mockManuals.find((item) => item.id === id);
+    if (manual) {
+      manual.status = "processing";
+      schedulePipeline(manual, 4000);
+    }
+    return manual;
+  }
+  const { data } = await http.post(`/admin/knowledge/${id}/reindex`);
   return data;
 }
 
@@ -264,6 +333,41 @@ export async function deleteManual(id) {
   }
   const { data } = await http.delete(`/admin/knowledge/${id}`);
   return data;
+}
+
+/** POST /admin/products/{id}/video (multipart) */
+export async function uploadProductVideo({ product_id, file, onProgress }) {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await http.post(`/admin/products/${product_id}/video`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+    onUploadProgress: (event) => {
+      if (onProgress && event.total) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    },
+  });
+  return data;
+}
+
+/** DELETE /admin/products/{id}/video */
+export async function deleteProductVideo(product_id) {
+  const { data } = await http.delete(`/admin/products/${product_id}/video`);
+  return data;
+}
+
+/** Download a protected backend file with JWT header */
+export async function downloadProtectedFile(url, filename) {
+  const apiRel = url.startsWith("/api/") ? url.slice(4) : url;
+  const response = await http.get(apiRel, { responseType: "blob" });
+  const blobUrl = URL.createObjectURL(response.data);
+  const anchor = document.createElement("a");
+  anchor.href = blobUrl;
+  anchor.download = filename || "document.pdf";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
 }
 
 /* ----------------------------------------------------------------- analytics */

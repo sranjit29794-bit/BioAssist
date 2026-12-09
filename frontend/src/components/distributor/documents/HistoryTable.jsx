@@ -2,6 +2,16 @@ import Badge from "@/components/kit/Badge";
 import EmptyState from "@/components/kit/EmptyState";
 import { formatDate } from "@/lib/format";
 
+function statusMeta(document) {
+  if (document.status === "complete") {
+    return { tone: "success", label: "Verified" };
+  }
+  if (document.status === "rejected" || document.reason === "wrong_document") {
+    return { tone: "danger", label: "Wrong document" };
+  }
+  return { tone: "warning", label: "Rejected: missing fields" };
+}
+
 export default function HistoryTable({ documents = [] }) {
   return (
     <div className="overflow-x-auto">
@@ -32,18 +42,25 @@ export default function HistoryTable({ documents = [] }) {
           )}
 
           {documents.map((document) => {
-            const found = document.fields.filter((field) => field.found).length;
+            const found = (document.fields || []).filter((field) => field.found).length;
+            const total = (document.fields || []).length;
+            const badge = statusMeta(document);
             return (
               <tr key={document.id} className="transition-colors hover:bg-slate-50/60">
-                <td className="px-5 py-3 text-[12.5px] font-medium text-ink/85">{document.name}</td>
+                <td className="px-5 py-3">
+                  <p className="text-[12.5px] font-medium text-ink/85">{document.name}</p>
+                  {document.message && document.status !== "complete" && (
+                    <p className="mt-0.5 text-[11px] text-ink/45">{document.message}</p>
+                  )}
+                </td>
                 <td className="px-5 py-3 text-[12px] text-ink/50">{document.doc_type}</td>
                 <td className="px-5 py-3 font-mono text-[11px] text-ink/40">{formatDate(document.uploaded_at)}</td>
                 <td className="px-5 py-3 font-mono text-[11px] text-ink/50">
-                  {found}/{document.fields.length}
+                  {found}/{total}
                 </td>
                 <td className="px-5 py-3">
-                  <Badge tone={document.status === "complete" ? "success" : "danger"} dot>
-                    {document.status === "complete" ? "Complete" : "Incomplete"}
+                  <Badge tone={badge.tone} dot>
+                    {badge.label}
                   </Badge>
                 </td>
               </tr>

@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
@@ -5,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.knowledge import KnowledgeDocument
 from app.models.product import Product
+from app.models.product_video import ProductVideo
 from app.models.ticket import Ticket
 from app.schemas.product import (
     ProductCreate,
@@ -12,7 +14,9 @@ from app.schemas.product import (
     ProductOut,
     ProductSpecItem,
     ProductUpdate,
+    ProductVideoOut,
 )
+from app.services import video_service
 
 
 def _derive_summary(description: str) -> str:
@@ -54,26 +58,53 @@ def _manuals_for_product(db: Session, product_id: str, include_all: bool) -> lis
         .order_by(KnowledgeDocument.uploaded_at.desc())
     )
     if not include_all:
-        stmt = stmt.where(KnowledgeDocument.status == "indexed")
+        stmt = stmt.where(
+            KnowledgeDocument.status == "indexed",
+            KnowledgeDocument.is_active.is_(True),
+        )
     docs = db.scalars(stmt).all()
     return [
         ProductManualItem(
             id=doc.id,
             title=doc.title,
+            document_type=doc.document_type or "Operator Manual",
             version=doc.version,
-            pages=doc.chunk_count or 0,
-            updated_at=doc.uploaded_at,
+            pages=doc.page_count or doc.chunk_count or 0,
+            is_active=bool(doc.is_active),
+            url=f"/api/products/{product_id}/manuals/{doc.id}/download" if doc.file_path else None,
+            updated_at=doc.indexed_at or doc.uploaded_at,
         )
         for doc in docs
     ]
 
 
-def serialize_product(db: Session, product: Product, *, is_admin: bool = False) -> ProductOut:
-    """Serialize a Product model together with derived UI fields and product manuals."""
+def _video_for_product(db: Session, product_id: str) -> ProductVideoOut | None:
+    row = db.scalar(select(ProductVideo).where(ProductVideo.product_id == product_id))
+    return video_service.serialize_video(row)
+
+
+def serialize_product(
+    db: Session,
+    product: Product,
+    *,
+    is_admin: bool = False,
+    manuals: list[ProductManualItem] | None = None,
+    video: ProductVideoOut | None = None,
+    video_loaded: bool = False,
+) -> ProductOut:
+    """Serialize a Product model together with derived UI fields, active manuals, and video."""
+    resolved_manuals = (
+        manuals
+        if manuals is not None
+        else _manuals_for_product(db, product.id, include_all=is_admin)
+    )
+    resolved_video = video if video_loaded else _video_for_product(db, product.id)
     return ProductOut(
         id=product.id,
         sku=product.sku,
         name=product.name,
+        model_number=product.model_number,
+        manufacturer=product.manufacturer,
         category=product.category,
         status=product.status,
         summary=_derive_summary(product.description),
@@ -82,7 +113,8 @@ def serialize_product(db: Session, product: Product, *, is_admin: bool = False) 
         tests_per_hour=product.tests_per_hour or 0,
         sample_capacity=product.sample_capacity or 0,
         launch_date=product.launch_date,
-        manuals=_manuals_for_product(db, product.id, include_all=is_admin),
+        manuals=resolved_manuals,
+        video=resolved_video,
         is_fictional=product.is_fictional,
     )
 
@@ -118,7 +150,50 @@ def list_products(
         )
 
     products = db.scalars(stmt).all()
-    return [serialize_product(db, item, is_admin=is_admin) for item in products]
+    if not products:
+        return []
+
+    prod_ids = [p.id for p in products]
+    doc_stmt = (
+        select(KnowledgeDocument)
+        .where(KnowledgeDocument.product_id.in_(prod_ids))
+        .order_by(KnowledgeDocument.uploaded_at.desc())
+    )
+    if not is_admin:
+        doc_stmt = doc_stmt.where(
+            KnowledgeDocument.status == "indexed",
+            KnowledgeDocument.is_active.is_(True),
+        )
+    manuals_by_prod: dict[str, list[ProductManualItem]] = {pid: [] for pid in prod_ids}
+    for doc in db.scalars(doc_stmt).all():
+        manuals_by_prod.setdefault(doc.product_id, []).append(
+            ProductManualItem(
+                id=doc.id,
+                title=doc.title,
+                document_type=doc.document_type or "Operator Manual",
+                version=doc.version,
+                pages=doc.page_count or doc.chunk_count or 0,
+                is_active=bool(doc.is_active),
+                url=f"/api/products/{doc.product_id}/manuals/{doc.id}/download" if doc.file_path else None,
+                updated_at=doc.indexed_at or doc.uploaded_at,
+            )
+        )
+
+    videos_by_prod: dict[str, ProductVideoOut | None] = {}
+    for vid in db.scalars(select(ProductVideo).where(ProductVideo.product_id.in_(prod_ids))).all():
+        videos_by_prod[vid.product_id] = video_service.serialize_video(vid)
+
+    return [
+        serialize_product(
+            db,
+            item,
+            is_admin=is_admin,
+            manuals=manuals_by_prod.get(item.id, []),
+            video=videos_by_prod.get(item.id),
+            video_loaded=True,
+        )
+        for item in products
+    ]
 
 
 def list_categories(db: Session, *, is_admin: bool) -> list[str]:
@@ -148,6 +223,8 @@ def create_product(db: Session, payload: ProductCreate) -> ProductOut:
     product = Product(
         sku=sku,
         name=payload.name.strip(),
+        model_number=payload.model_number,
+        manufacturer=payload.manufacturer,
         category=payload.category.strip(),
         status=payload.status,
         description=payload.description.strip(),
@@ -175,6 +252,10 @@ def update_product(db: Session, product_id: str, payload: ProductUpdate) -> Prod
         product.sku = cleaned_sku
     if payload.name is not None:
         product.name = payload.name.strip()
+    if payload.model_number is not None:
+        product.model_number = payload.model_number.strip() or None
+    if payload.manufacturer is not None:
+        product.manufacturer = payload.manufacturer.strip() or None
     if payload.category is not None:
         product.category = payload.category.strip()
     if payload.status is not None:

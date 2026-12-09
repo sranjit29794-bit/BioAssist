@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.ai.ocr_engine.engine import preload_ocr
+from app.ai.rag import preload_embedder
 from app.config import settings
 from app.database import check_db_connection
 from app.services import knowledge_service
@@ -26,6 +29,10 @@ from app.routers import (
 async def lifespan(_: FastAPI):
     settings.validate_production_security()
     knowledge_service.mark_interrupted_jobs_failed()
+    if settings.RETRIEVER_BACKEND.strip().lower() == "real":
+        threading.Thread(target=preload_embedder, name="rag-embedder-preload", daemon=True).start()
+    if settings.OCR_BACKEND.strip().lower() == "real":
+        threading.Thread(target=preload_ocr, name="ocr-engine-preload", daemon=True).start()
     yield
 
 

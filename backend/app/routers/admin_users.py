@@ -16,6 +16,7 @@ from app.schemas.admin import (
     ResetPasswordResponse,
 )
 from app.security import generate_temporary_password, hash_password
+from app.services import onboarding_service
 
 router = APIRouter(
     prefix="/admin/distributors",
@@ -25,6 +26,7 @@ router = APIRouter(
 
 
 def _distributor_out(db: Session, user: User, total_steps: int) -> DistributorOut:
+    onboarding_service.sync_onboarding(db, user.id)
     done_steps = db.scalar(
         select(func.count())
         .select_from(UserOnboarding)

@@ -133,27 +133,23 @@ def test_model_no_answer_becomes_abstain(
     assert body["sources"] == []
 
 
-def test_missing_key_and_gemini_exception_use_fallback(
+def test_missing_key_and_gemini_exception_return_service_error(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     headers = _headers(_login(client, "distributor@demo.com", "demo1234"))
 
-    # Case 1: Missing GEMINI_API_KEY
+    # Case 1: Missing GEMINI_API_KEY returns meaningful 503 error without leaking credentials or faking an answer
     monkeypatch.setattr(llm.settings, "GEMINI_API_KEY", "")
     res_missing = client.post(
         "/api/chat/query",
         json={"question": "What are the ViroQuant PCR-96 channels?"},
         headers=headers,
     )
-    assert res_missing.status_code == 200
-    b1 = res_missing.json()
-    assert b1["abstained"] is False
-    assert b1["used_fallback"] is True
-    assert len(b1["sources"]) >= 1
-    assert "ViroQuant PCR-96" in b1["answer"]
+    assert res_missing.status_code == 503
+    assert "GEMINI_API_KEY" in res_missing.json()["detail"]
 
-    # Case 2: Gemini client raises RuntimeError / Timeout on both attempts
+    # Case 2: Gemini client raises RuntimeError / Timeout on both attempts -> returns 503 without silent substitution
     monkeypatch.setattr(llm.settings, "GEMINI_API_KEY", "test-fake-key-value")
 
     class FailingClient:
@@ -169,11 +165,9 @@ def test_missing_key_and_gemini_exception_use_fallback(
         json={"question": "How often should I calibrate the BA-480?"},
         headers=headers,
     )
-    assert res_err.status_code == 200
-    b2 = res_err.json()
-    assert b2["abstained"] is False
-    assert b2["used_fallback"] is True
-    assert len(b2["sources"]) >= 1
+    assert res_err.status_code == 503
+    assert "test-fake-key-value" not in res_err.text
+    assert "TimeoutError" in res_err.json()["detail"]
 
 
 def test_conversation_isolation_returns_404(client: TestClient) -> None:
@@ -205,7 +199,13 @@ def test_question_validation_and_rate_limit_429(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     headers = _headers(_login(client, "distributor@demo.com", "demo1234"))
-    monkeypatch.setattr(llm.settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(
+        llm,
+        "generate_answer",
+        lambda q, chunks, history=None, product_name=None: llm.GeneratedAnswer(
+            "NovaScan XR-200 answer.", used_fallback=False
+        ),
+    )
 
     assert client.post("/api/chat/query", json={"question": "   "}, headers=headers).status_code == 422
     assert client.post("/api/chat/query", json={"question": "x" * 1001}, headers=headers).status_code == 422

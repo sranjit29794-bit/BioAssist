@@ -12,6 +12,7 @@ import SourcesPanel from "@/components/distributor/chat/SourcesPanel";
 import { useAuth } from "@/context/AuthContext";
 import { askQuestion, createConversation, listConversations, listMessages } from "@/api/chat";
 import { unwrapError } from "@/api/client";
+import { listProducts } from "@/api/products";
 import { greeting } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -19,11 +20,13 @@ const uid = (prefix) => `${prefix}_${Date.now()}_${Math.random().toString(36).sl
 const normalize = (message) => ({ ...message, status: "done", revealed: 9999, sources: message.sources || [] });
 
 export default function Chat() {
-  const { q } = useSearch({ from: "/_authed/app/chat" });
+  const { q, product_id: routeProductId } = useSearch({ from: "/_authed/app/chat" });
   const navigate = useNavigate();
   const { user } = useAuth();
   const firstName = user?.name?.split(" ")[0] || "there";
 
+  const [products, setProducts] = useState([]);
+  const [selectedProductId, setSelectedProductId] = useState(routeProductId || "");
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -48,10 +51,21 @@ export default function Chat() {
       .catch((error) => {
         if (active) setListError(error);
       });
+    listProducts()
+      .then((result) => {
+        if (active) setProducts(result.items || []);
+      })
+      .catch(() => {
+        if (active) setProducts([]);
+      });
     return () => {
       active = false;
     };
   }, [listKey]);
+
+  useEffect(() => {
+    if (routeProductId) setSelectedProductId(routeProductId);
+  }, [routeProductId]);
 
   const latestSources = useMemo(() => {
     const last = [...messages].reverse().find((message) => message.role === "assistant" && message.sources?.length);
@@ -130,7 +144,11 @@ export default function Chat() {
         { id: assistantId, role: "assistant", status: "thinking", content: "", revealed: 0, sources: [] },
       ]);
 
-      const result = await askQuestion({ question: text, conversation_id: conversationId });
+      const result = await askQuestion({
+        question: text,
+        conversation_id: conversationId,
+        product_id: selectedProductId || null,
+      });
       applyAnswer(assistantId, text, result);
       setConversations((prev) =>
         prev.map((conversation) =>
@@ -226,7 +244,11 @@ export default function Chat() {
       )
     );
     try {
-      const result = await askQuestion({ question: previousQuestion, conversation_id: activeId });
+      const result = await askQuestion({
+        question: previousQuestion,
+        conversation_id: activeId,
+        product_id: selectedProductId || null,
+      });
       applyAnswer(id, previousQuestion, result);
     } catch (error) {
       setMessages((prev) => prev.filter((message) => message.id !== id));
@@ -284,6 +306,19 @@ export default function Chat() {
                   : "Answers come only from approved Biorad Medisys documents"}
               </p>
             </div>
+            <select
+              value={selectedProductId}
+              onChange={(event) => setSelectedProductId(event.target.value)}
+              aria-label="Scope AI search to product"
+              className="hidden h-9 max-w-[220px] rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-ink focus:border-aqua focus:outline-none focus:ring-2 focus:ring-aqua/15 sm:block"
+            >
+              <option value="">All products (auto-detect)</option>
+              {products.map((prod) => (
+                <option key={prod.id} value={prod.id}>
+                  {prod.sku ? `${prod.sku} · ` : ""}{prod.name}
+                </option>
+              ))}
+            </select>
             <Button
               variant="secondary"
               size="sm"

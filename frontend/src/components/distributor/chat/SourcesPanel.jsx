@@ -50,6 +50,7 @@ export default function SourcesPanel({ sources = [], highlightId, onClose, class
                         </span>
                         <span>{source.doc_type}</span>
                         <span>· p.{source.page}</span>
+                        {source.section_heading && <span>· {source.section_heading}</span>}
                       </p>
                     </div>
                   </div>

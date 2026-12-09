@@ -26,16 +26,31 @@ class Settings(BaseSettings):
     ENV: str = "development"
     DATABASE_URL: str = "sqlite:///./bioassist_local.db"
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
-    RETRIEVAL_MIN_SCORE: float = Field(default=0.25, ge=0.0, le=1.0)
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    RETRIEVAL_MIN_SCORE: float = Field(default=0.40, ge=0.0, le=1.0)
+    RAG_TOP_K: int = Field(default=8, ge=1, le=20)
+    RAG_CONTEXT_MAX_CHARS: int = Field(default=12000, ge=1000)
     JWT_SECRET: str = "change-me-dev-secret-at-least-32-chars"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, ge=1)
     FRONTEND_ORIGINS: str = "http://localhost:5173"
     STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = "uploads"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_VIDEO_BUCKET: str = "product-videos"
+    VIDEO_SIGNED_URL_EXPIRES_SECONDS: int = Field(default=3600, ge=60)
+    MAX_VIDEO_UPLOAD_MB: int = Field(default=100, ge=1, le=500)
     CHROMA_DIR: str = "chroma_data"
     DEBUG_TIMING: bool = False
+    RETRIEVER_BACKEND: str = "real"
+    OCR_BACKEND: str = "real"
+    EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
+    CHUNK_SIZE: int = Field(default=800, ge=1)
+    CHUNK_OVERLAP: int = Field(default=100, ge=0)
+    INGEST_MAX_PAGES: int = Field(default=400, ge=1)
+    INGEST_OCR_SCANNED_PAGES: bool = False
+    OCR_DISABLE_MODEL_SOURCE_CHECK: bool = True
 
     @property
     def cors_origins(self) -> list[str]:

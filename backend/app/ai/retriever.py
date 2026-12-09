@@ -1,16 +1,21 @@
 """Retrieval seam for BioAssist AI.
 
-Teammates will replace the bodies of retrieve(), ingest_manual(), and delete_manual()
-with real ChromaDB / embedding logic while keeping these exact function signatures.
+Supports RETRIEVER_BACKEND=stub|real via app.config.get_settings().
+Signatures of retrieve(), ingest_manual(), and delete_manual() are FIXED.
 """
 from collections import Counter
 from functools import lru_cache
-import json
-import math
 import importlib
+import json
+import logging
+import math
 from pathlib import Path
 import re
 import time
+
+from app.config import get_settings
+
+logger = logging.getLogger("bioassist.retriever")
 
 _STUB_PATH = Path(__file__).resolve().parent / "stub_knowledge.json"
 
@@ -67,7 +72,6 @@ def _load_stub_corpus() -> tuple[list[dict], dict[str, float]]:
         term: math.log((n_docs + 1) / (df + 1)) + 1.0
         for term, df in doc_freq.items()
     }
-    # Precompute L2 norms of TF-IDF document vectors
     for chunk in indexed_chunks:
         vec = {term: (1.0 + math.log(count)) * idf[term] for term, count in chunk["tf"].items()}
         norm = math.sqrt(sum(w * w for w in vec.values())) or 1.0
@@ -77,7 +81,14 @@ def _load_stub_corpus() -> tuple[list[dict], dict[str, float]]:
     return indexed_chunks, idf
 
 
-def retrieve(question: str, k: int = 4) -> list[dict]:
+def retrieve(
+    question: str,
+    k: int = 4,
+    *,
+    product_id: str | None = None,
+    product: str | None = None,
+    active_only: bool = True,
+) -> list[dict]:
     """Retrieve the top-k relevant documentation chunks for a user question.
 
     Contract (FIXED seam):
@@ -85,6 +96,21 @@ def retrieve(question: str, k: int = 4) -> list[dict]:
         [{"text": str, "document": str, "page": int, "score": float}]
         where score is normalized to [0.0, 1.0] (higher = better), or [] if nothing matches.
     """
+    if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+        try:
+            from app.ai.rag import search as rag_search
+
+            return rag_search.search(
+                question,
+                k=k,
+                product=product,
+                product_id=product_id,
+                active_only=active_only,
+            )
+        except Exception as exc:
+            logger.warning("Real retriever failed, falling back to abstain: %s", type(exc).__name__)
+            return []
+
     if k <= 0:
         return []
     q_tokens = _tokenize(question)
@@ -114,7 +140,6 @@ def retrieve(question: str, k: int = 4) -> list[dict]:
         dot = sum(q_vec[t] * doc_vec[t] for t in overlap)
         cosine = dot / (q_norm * chunk["norm"])
         coverage = len(overlap) / len(unique_q_terms)
-        # Blend cosine TF-IDF similarity and query-term coverage, strictly clamped to [0, 1].
         score = min(1.0, max(0.0, round(cosine * 1.45 * (0.45 + 0.55 * coverage), 4)))
         if score > 0.0:
             scored.append(
@@ -130,13 +155,39 @@ def retrieve(question: str, k: int = 4) -> list[dict]:
     return scored[:k]
 
 
-def ingest_manual(doc_id: str, file_path: str, title: str, product: str) -> int:
-    """Ingest and index a product manual PDF into the vector store (stub).
+def ingest_manual(
+    doc_id: str,
+    file_path: str,
+    title: str,
+    product: str,
+    *,
+    product_id: str | None = None,
+    version: str = "v1.0",
+    document_type: str = "Operator Manual",
+    active_status: bool = True,
+    status_callback=None,
+) -> int:
+    """Ingest and index a product manual PDF into the vector store.
 
     Contract (FIXED seam):
         Extract text, chunk, embed, and store vectors for `doc_id`.
         Returns the integer chunk_count; raises an exception on failure.
     """
+    if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+        from app.ai.rag import ingest as rag_ingest
+
+        return rag_ingest.ingest_manual_to_chroma(
+            doc_id,
+            file_path,
+            title,
+            product,
+            product_id=product_id,
+            version=version,
+            document_type=document_type,
+            active_status=active_status,
+            status_callback=status_callback,
+        )
+
     time.sleep(3.5)
     try:
         fitz = importlib.import_module("fitz")
@@ -147,10 +198,25 @@ def ingest_manual(doc_id: str, file_path: str, title: str, product: str) -> int:
     return 48
 
 
+def set_manual_active(doc_id: str, active: bool) -> int:
+    """Update active_status metadata for all chunks of a manual in ChromaDB."""
+    if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+        from app.ai.rag import ingest as rag_ingest
+
+        return rag_ingest.set_document_active_in_chroma(doc_id, active)
+    return 0
+
+
 def delete_manual(doc_id: str) -> None:
-    """Remove all indexed vector chunks associated with `doc_id` (stub no-op).
+    """Remove all indexed vector chunks associated with `doc_id` from the vector store.
 
     Contract (FIXED seam):
-        Deletes vectors for `doc_id` from the vector store cleanly.
+        Deletes vectors for `doc_id` cleanly; safe if absent.
     """
+    if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+        from app.ai.rag import ingest as rag_ingest
+
+        rag_ingest.delete_manual_from_chroma(doc_id)
+        return None
+
     return None

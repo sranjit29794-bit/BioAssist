@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, UploadCloud } from "lucide-react";
 import Badge from "@/components/kit/Badge";
 import Button from "@/components/kit/Button";
 import { cn } from "@/lib/utils";
@@ -11,14 +11,20 @@ const STATUS = {
   not_started: { label: "Not started", tone: "neutral" },
 };
 
+const DOC_STATE = {
+  verified: { label: "Verified", tone: "success" },
+  rejected: { label: "Rejected", tone: "danger" },
+  missing: { label: "Missing", tone: "neutral" },
+};
+
 export default function OnboardingStep({ step, index, open, onToggle, onComplete, completing }) {
-  const [checked, setChecked] = useState(() =>
-    Object.fromEntries(step.required_docs.map((doc) => [doc.label, doc.done]))
-  );
+  const navigate = useNavigate();
   const done = step.status === "done";
   const status = STATUS[step.status] || STATUS.not_started;
-  const ready = step.required_docs.every((doc) => checked[doc.label]);
-  const readyCount = step.required_docs.filter((doc) => checked[doc.label]).length;
+  const docs = step.required_docs || [];
+  const hasDocs = docs.length > 0;
+  const verifiedCount = docs.filter((doc) => doc.state === "verified" || doc.done).length;
+  const isAutoApproval = Boolean(step.auto_completes) || step.label?.toLowerCase() === "approval";
 
   return (
     <li className="relative rounded-2xl border border-slate-200/70 bg-white shadow-card">
@@ -46,7 +52,11 @@ export default function OnboardingStep({ step, index, open, onToggle, onComplete
             {step.label}
           </p>
           <p className="mt-0.5 text-[11px] text-ink/40">
-            {readyCount} of {step.required_docs.length} documents ready
+            {hasDocs
+              ? `${verifiedCount} of ${docs.length} documents verified`
+              : isAutoApproval
+                ? "Completes automatically once all steps finish"
+                : "Self-paced module sign-off"}
           </p>
         </div>
 
@@ -71,50 +81,80 @@ export default function OnboardingStep({ step, index, open, onToggle, onComplete
             <div className="border-t border-slate-100 px-4 pb-4 pt-3">
               <p className="text-[12px] leading-relaxed text-ink/55">{step.description}</p>
 
-              <p className="mt-3 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink/40">
-                Required documents
-              </p>
-              <ul className="mt-1.5 space-y-1.5">
-                {step.required_docs.map((doc) => {
-                  const isChecked = Boolean(checked[doc.label]);
-                  return (
-                    <li key={doc.label}>
-                      <button
-                        type="button"
-                        disabled={done}
-                        onClick={() => setChecked((prev) => ({ ...prev, [doc.label]: !prev[doc.label] }))}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-50 disabled:cursor-default"
-                      >
-                        <span
-                          className={cn(
-                            "flex size-4 shrink-0 items-center justify-center rounded border",
-                            isChecked ? "border-brand bg-brand text-white" : "border-slate-300 bg-white"
-                          )}
+              {hasDocs && (
+                <>
+                  <p className="mt-3 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink/40">
+                    Required documents
+                  </p>
+                  <ul className="mt-2 space-y-2">
+                    {docs.map((doc) => {
+                      const docType = doc.doc_type || doc.label;
+                      const docStateKey = doc.state || (doc.done ? "verified" : "missing");
+                      const docBadge = DOC_STATE[docStateKey] || DOC_STATE.missing;
+
+                      return (
+                        <li
+                          key={docType}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-50/50 px-3 py-2"
                         >
-                          {isChecked && <Check className="size-3" aria-hidden="true" />}
-                        </span>
-                        <span className={cn("text-[12px]", isChecked ? "text-ink/75" : "text-ink/45")}>
-                          {doc.label}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={cn(
+                                "flex size-4 shrink-0 items-center justify-center rounded border",
+                                docStateKey === "verified"
+                                  ? "border-brand bg-brand text-white"
+                                  : "border-slate-300 bg-white"
+                              )}
+                            >
+                              {docStateKey === "verified" && <Check className="size-3" aria-hidden="true" />}
+                            </span>
+                            <span className="text-[12.5px] font-medium text-ink/80">{docType}</span>
+                            <Badge tone={docBadge.tone} dot>
+                              {docBadge.label}
+                            </Badge>
+                          </div>
+
+                          <Button
+                            variant={docStateKey === "verified" ? "ghost" : "secondary"}
+                            size="sm"
+                            onClick={() =>
+                              navigate({
+                                to: "/app/documents",
+                                search: { type: docType },
+                              })
+                            }
+                          >
+                            <UploadCloud className="size-3.5" aria-hidden="true" />
+                            {docStateKey === "verified" ? "Re-upload" : "Upload"}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
 
               {done ? (
                 <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11.5px] font-medium text-emerald-700">
                   <Check className="size-3.5" aria-hidden="true" />
                   Step completed
                 </p>
+              ) : hasDocs ? (
+                <p className="mt-3 text-[11.5px] font-medium text-brand">
+                  Completes automatically when your documents are verified
+                </p>
+              ) : isAutoApproval ? (
+                <p className="mt-3 text-[11.5px] font-medium text-brand">
+                  Completes automatically once Company details, KYC documents, Agreement, and Training are done.
+                </p>
               ) : (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button size="sm" onClick={() => onComplete(step.id)} loading={completing} disabled={!ready}>
+                  <Button size="sm" onClick={() => onComplete(step.id)} loading={completing}>
                     Mark complete
                   </Button>
-                  {!ready && (
-                    <span className="text-[11px] text-ink/40">Confirm every document to finish this step.</span>
-                  )}
+                  <span className="text-[11px] text-ink/40">
+                    Confirm once both product modules and assessment are finished.
+                  </span>
                 </div>
               )}
             </div>

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, JSON, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -12,7 +12,7 @@ class ValidationDocument(Base):
     __tablename__ = "validation_documents"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('complete', 'incomplete')",
+            "status IN ('complete', 'incomplete', 'rejected')",
             name="ck_validation_documents_status",
         ),
     )
@@ -27,4 +27,6 @@ class ValidationDocument(Base):
     extracted: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     missing_fields: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="incomplete")
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

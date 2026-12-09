@@ -9,6 +9,13 @@ from fastapi import HTTPException, UploadFile, status
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
 PDF_ONLY_EXTENSIONS = {".pdf"}
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v"}
+VIDEO_MIME_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
 _SAFE_CHAR_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
@@ -97,6 +104,76 @@ async def read_validated_upload(
     data = b"".join(chunks)
     validate_magic_bytes(data, suffix)
     return display_name, stored_name, data
+
+
+def validate_video_magic_bytes(data: bytes, suffix: str) -> None:
+    """Verify leading magic bytes for MP4/MOV/M4V (ISO BMFF ftyp) or WebM (EBML)."""
+    if not data or len(data) < 12:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Empty or unsupported video contents.",
+        )
+    if suffix in {".mp4", ".m4v", ".mov"}:
+        if data[4:8] != b"ftyp":
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=f"File contents do not match declared {suffix} video container.",
+            )
+        return
+    if suffix == ".webm":
+        if not data.startswith(b"\x1a\x45\xdf\xa3"):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="File contents do not match declared .webm video container.",
+            )
+        return
+    raise HTTPException(
+        status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+        detail=f"Unsupported video extension '{suffix}'.",
+    )
+
+
+async def read_validated_video_upload(
+    upload: UploadFile,
+    *,
+    max_bytes: int,
+) -> tuple[str, str, str, bytes]:
+    """Stream a video upload validating extension, MIME type, byte limit, and header magic bytes."""
+    display_name, stored_name, suffix = sanitize_filename(
+        upload.filename, allowed_extensions=VIDEO_EXTENSIONS
+    )
+    declared_mime = (upload.content_type or "").split(";", 1)[0].strip().lower()
+    expected_mime = VIDEO_MIME_TYPES.get(suffix, "application/octet-stream")
+    if declared_mime and declared_mime not in {
+        "video/mp4",
+        "video/webm",
+        "video/quicktime",
+        "video/x-m4v",
+        "application/octet-stream",
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported video MIME type '{declared_mime}'. Allowed: MP4, WebM, MOV.",
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            max_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Video exceeds {max_mb} MB limit.",
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    validate_video_magic_bytes(data, suffix)
+    mime_type = declared_mime if declared_mime.startswith("video/") else expected_mime
+    return display_name, stored_name, mime_type, data
 
 
 class StorageBackend(ABC):

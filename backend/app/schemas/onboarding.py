@@ -5,6 +5,9 @@ from pydantic import BaseModel
 class OnboardingDocItem(BaseModel):
     label: str
     done: bool = False
+    doc_type: str = ""
+    state: Literal["missing", "verified", "rejected"] = "missing"
+    last_upload_id: str | None = None
 
 
 class OnboardingStepOut(BaseModel):
@@ -15,6 +18,7 @@ class OnboardingStepOut(BaseModel):
     description: str
     status: Literal["not_started", "in_progress", "done"]
     required_docs: list[OnboardingDocItem]
+    auto_completes: bool = False
 
 
 class OnboardingChecklistResponse(BaseModel):

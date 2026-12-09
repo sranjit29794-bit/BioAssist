@@ -31,6 +31,7 @@ def query_assistant(
         user=current_user,
         raw_question=payload.question,
         conversation_id=payload.conversation_id,
+        product_id=payload.product_id,
     )
 
 

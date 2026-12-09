@@ -15,6 +15,8 @@ class Product(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     sku: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    model_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    manufacturer: Mapped[str | None] = mapped_column(String(120), nullable=True)
     category: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     description: Mapped[str] = mapped_column(Text, nullable=False)

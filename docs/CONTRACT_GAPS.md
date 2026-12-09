@@ -87,3 +87,14 @@ This document records every integration or field mismatch between the standalone
   - `knowledge_documents` stores `chunk_count`, while `ManualsTable.jsx` renders `manual.chunks`, `manual.file_name`, `manual.product_sku`, `manual.version`, `manual.uploaded_at`, and `PipelineStatus.jsx` displays `manual.error` when `status == "failed"`. Backend returns all of those fields joined with `products`.
 - **File Size Limits (`10 MB` backend vs `25 MB` client check on manuals)**:
   - `ManualUploadCard.jsx` checks `size > 25 MB` client-side, while Phase D security enforces a strict `10 MB` streaming ceiling (`413`) and PDF magic-byte verification (`%PDF`, `415`) server-side.
+
+## 11. OCR Fix & Onboarding Document Linking Resolutions
+
+- **Client vs Backend OCR Upload Timeout**:
+  - `src/api/client.js` defaults Axios `timeout` to `30000 ms`, which caused real CPU PaddleOCR requests on PNG/JPG/scanned PDFs (`~30-45 s`) to fail client-side even when backend succeeded. `analyzeDocument()` in `src/api/documents.js` now overrides `timeout: 125000`, matching backend `OCR_TIMEOUT_SECONDS = 120.0`.
+- **Upload Endpoint Path (`POST /documents/upload` vs `/documents/analyse`)**:
+  - Updated `src/api/documents.js` to call `POST /documents/upload` (while `/documents/analyse` remains aliased on backend), returning additive fields `{ status: "complete" | "incomplete" | "rejected", reason, message, detected_type, onboarding: { progress_percent, completed_steps, next_step } }`.
+- **Onboarding Checklist `required_docs` Shape**:
+  - Backend `OnboardingDocItem` preserves existing UI keys (`label`, `done`) and adds `{ doc_type, state: "missing" | "verified" | "rejected", last_upload_id }`, plus `auto_completes` on steps. Document-backed steps and `Approval` enforce server-side automation (`409` on manual `PUT /onboarding/steps/{id}` or `POST /onboarding/steps/{id}/complete`), while `Training` remains manual.
+- **Distributor Portal Product Details, Video & Chat Extensions**:
+  - `ProductOut` includes additive `model_number`, `manufacturer`, `video`, and `manuals[*].document_type` / `url`; `ChatQueryRequest` accepts optional `product_id` while remaining backwards compatible with callers omitting it.

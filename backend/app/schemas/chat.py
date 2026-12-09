@@ -6,17 +6,22 @@ from pydantic import BaseModel, Field
 
 class ChatSourceOut(BaseModel):
     id: str | None = None
+    doc_id: str | None = None
     document: str
     doc_title: str | None = None
     version: str = "v1.0"
     doc_type: str = "Approved manual"
     page: int
+    section_heading: str | None = None
+    product_id: str | None = None
+    product_name: str | None = None
     snippet: str
 
 
 class ChatQueryRequest(BaseModel):
     question: str = Field(max_length=2000)
     conversation_id: str | None = None
+    product_id: str | None = None
 
 
 class ChatQueryResponse(BaseModel):
@@ -26,6 +31,8 @@ class ChatQueryResponse(BaseModel):
     answer: str
     content: str
     sources: list[ChatSourceOut]
+    product_id: str | None = None
+    product_name: str | None = None
     abstained: bool
     suggest_ticket: bool
     used_fallback: bool = False

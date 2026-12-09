@@ -166,44 +166,32 @@ SEED_ONBOARDING_STEPS = [
     {
         "order": 1,
         "title": "Company details",
-        "description": "Registered name, billing address and settlement bank account.",
-        "required_docs": [
-            "Registered office address proof",
-            "Primary contact and escalation contact",
-            "Bank account and IFSC confirmation",
-        ],
+        "description": "Registered name, billing address, GST certificate and trade licence.",
+        "required_docs": ["GST Certificate", "Trade License"],
     },
     {
         "order": 2,
         "title": "KYC documents",
-        "description": "Statutory documents for compliance review under 10 MB.",
-        "required_docs": [
-            "GST certificate",
-            "PAN card of the entity",
-            "Government photo ID for each signing director",
-        ],
+        "description": "Statutory KYC form and PAN verification under 10 MB.",
+        "required_docs": ["KYC Form"],
     },
     {
         "order": 3,
         "title": "Agreement",
         "description": "Signed distributor agreement covering territory and service terms.",
-        "required_docs": ["Signed distributor agreement", "Stamp duty receipt"],
+        "required_docs": ["Agreement"],
     },
     {
         "order": 4,
         "title": "Training",
         "description": "Two product modules and an assessment score above 80%.",
-        "required_docs": [
-            "Module 1 - Chemistry and hematology basics",
-            "Module 2 - Imaging and service procedures",
-            "Assessment score above 80%",
-        ],
+        "required_docs": [],
     },
     {
         "order": 5,
         "title": "Approval",
-        "description": "Final compliance review and territory confirmation.",
-        "required_docs": ["Compliance review cleared", "Territory confirmation signed"],
+        "description": "Final compliance review and territory confirmation (completes automatically).",
+        "required_docs": [],
     },
 ]
 
@@ -272,6 +260,10 @@ def seed_database(db: Session) -> dict[str, int]:
         step = db.scalar(select(OnboardingStep).where(OnboardingStep.order == item["order"]))
         if not step:
             step = OnboardingStep(**item)
+            db.add(step)
+            db.flush()
+        elif step.required_docs != item["required_docs"]:
+            step.required_docs = list(item["required_docs"])
             db.add(step)
             db.flush()
         steps_by_order[item["order"]] = step
@@ -646,6 +638,11 @@ def seed_database(db: Session) -> dict[str, int]:
             )
 
     db.flush()
+    from app.services import onboarding_service
+
+    onboarding_service.sync_onboarding(db, dist.id)
+    onboarding_service.sync_onboarding(db, new_dist.id)
+
     dialect = db.bind.dialect.name if db.bind is not None else ""
     if dialect == "postgresql":
         db.execute(

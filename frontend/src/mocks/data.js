@@ -457,38 +457,34 @@ const INITIAL_ONBOARDING_STEPS = [
     id: "step_company",
     label: "Company details",
     description:
-      "Registered name, billing address and the bank account Biorad Medisys will settle commission into. These details appear on every invoice you raise.",
+      "Registered name, billing address, GST certificate and trade licence.",
     status: "done",
     order: 1,
     required_docs: [
-      { label: "Registered office address proof", done: true },
-      { label: "Primary contact and escalation contact", done: true },
-      { label: "Bank account and IFSC confirmation", done: true },
+      { label: "GST Certificate", doc_type: "GST Certificate", state: "verified", done: true, last_upload_id: "doc_004" },
+      { label: "Trade License", doc_type: "Trade License", state: "verified", done: true, last_upload_id: "doc_003" },
     ],
   },
   {
     id: "step_kyc",
     label: "KYC documents",
     description:
-      "Statutory documents for compliance review. Scans must be under 10 MB and clearly legible — phone photos are the most common reason a file is returned.",
-    status: "done",
+      "Statutory KYC form and PAN verification under 10 MB.",
+    status: "in_progress",
     order: 2,
     required_docs: [
-      { label: "GST certificate", done: true },
-      { label: "PAN card of the entity", done: true },
-      { label: "Government photo ID for each signing director", done: true },
+      { label: "KYC Form", doc_type: "KYC Form", state: "rejected", done: false, last_upload_id: "doc_002" },
     ],
   },
   {
     id: "step_agreement",
     label: "Agreement",
     description:
-      "The distributor agreement sets territory, commission and the service obligations you carry on installed instruments.",
-    status: "done",
+      "Signed distributor agreement covering territory and service terms.",
+    status: "not_started",
     order: 3,
     required_docs: [
-      { label: "Signed distributor agreement", done: true },
-      { label: "Stamp duty receipt", done: true },
+      { label: "Agreement", doc_type: "Agreement", state: "missing", done: false, last_upload_id: null },
     ],
   },
   {
@@ -496,25 +492,18 @@ const INITIAL_ONBOARDING_STEPS = [
     label: "Training",
     description:
       "Two product modules and a short assessment. Training is what lets your engineers complete first-line service without waiting for a Biorad visit.",
-    status: "in_progress",
+    status: "not_started",
     order: 4,
-    required_docs: [
-      { label: "Module 1 — Chemistry and hematology basics", done: true },
-      { label: "Module 2 — Imaging and service procedures", done: false },
-      { label: "Assessment score above 80%", done: false },
-    ],
+    required_docs: [],
   },
   {
     id: "step_approval",
     label: "Approval",
     description:
-      "Final compliance review and territory confirmation. Once approved, your account can place orders and raise installation requests.",
+      "Final compliance review and territory confirmation. Completes automatically when all prerequisite steps are verified.",
     status: "not_started",
     order: 5,
-    required_docs: [
-      { label: "Compliance review cleared", done: false },
-      { label: "Territory confirmation signed", done: false },
-    ],
+    required_docs: [],
   },
 ];
 

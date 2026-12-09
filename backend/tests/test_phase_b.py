@@ -266,9 +266,9 @@ def test_onboarding_math_and_lazy_creation(client: TestClient, db_session: Sessi
     assert zero["next_step"]["id"] == zero["steps"][0]["id"]
     assert isinstance(zero["next_step"]["label"], str) and zero["next_step"]["label"]
 
-    # Seeded distributor starts at 40% (2/5) and every step has fields required by Onboarding.jsx
+    # Seeded distributor starts at 20% (Company details done via verified GST+Trade; KYC Form incomplete)
     initial = client.get("/api/onboarding", headers=dist_headers).json()
-    assert initial["percent_complete"] == 40
+    assert initial["percent_complete"] == 20
     assert len(initial["steps"]) == 5
     valid_statuses = {"not_started", "in_progress", "done"}
     for step in initial["steps"]:
@@ -276,36 +276,55 @@ def test_onboarding_math_and_lazy_creation(client: TestClient, db_session: Sessi
         assert isinstance(step["label"], str) and step["label"]
         assert isinstance(step["title"], str) and step["title"]
         assert step["status"] in valid_statuses
+    assert initial["steps"][0]["status"] == "done"
     assert isinstance(initial["next_step"], dict)
-    assert initial["next_step"]["id"] == initial["steps"][2]["id"]
-    assert initial["next_step"]["label"] == initial["steps"][2]["label"]
+    assert initial["next_step"]["id"] == initial["steps"][1]["id"]
+    assert initial["next_step"]["label"] == initial["steps"][1]["label"]
     assert initial["next_step"]["status"] == "in_progress"
 
-    # Out-of-order completion of step 5 -> 60%, idempotent repeat stays 60%
-    step5_id = initial["steps"][4]["id"]
+    # Manual completion of Training (step 4, no required docs) advances 20% -> 40%, idempotent repeat stays 40%
+    step4_id = initial["steps"][3]["id"]
     after_one = client.put(
-        f"/api/onboarding/steps/{step5_id}",
+        f"/api/onboarding/steps/{step4_id}",
         json={"status": "done"},
         headers=dist_headers,
     ).json()
-    assert after_one["percent_complete"] == 60
+    assert after_one["percent_complete"] == 40
 
     repeat = client.post(
-        f"/api/onboarding/steps/{step5_id}/complete",
+        f"/api/onboarding/steps/{step4_id}/complete",
         json={"completed": True},
         headers=dist_headers,
     ).json()
-    assert repeat["percent_complete"] == 60
+    assert repeat["percent_complete"] == 40
 
-    # Complete remaining pending steps -> 100% and next_step is None
-    for s in repeat["steps"]:
-        if s["status"] != "done":
-            repeat = client.post(
-                f"/api/onboarding/steps/{s['id']}/complete",
-                headers=dist_headers,
-            ).json()
-    assert repeat["percent_complete"] == 100
-    assert repeat["next_step"] is None
+    # Document-backed step returns 409 on manual completion
+    step2_id = initial["steps"][1]["id"]
+    doc_step_res = client.put(
+        f"/api/onboarding/steps/{step2_id}",
+        json={"status": "done"},
+        headers=dist_headers,
+    )
+    assert doc_step_res.status_code == 409
+
+    # Completing KYC Form + Agreement via document uploads auto-completes Steps 2, 3, and Approval -> 100%
+    r_kyc = client.post(
+        "/api/documents/upload",
+        data={"doc_type": "KYC Form"},
+        files={"file": ("kyc_complete.pdf", b"%PDF-1.4\nkyc", "application/pdf")},
+        headers=dist_headers,
+    )
+    assert r_kyc.status_code == 201
+    r_agr = client.post(
+        "/api/documents/upload",
+        data={"doc_type": "Agreement"},
+        files={"file": ("agr_complete.pdf", b"%PDF-1.4\nagr", "application/pdf")},
+        headers=dist_headers,
+    )
+    assert r_agr.status_code == 201
+    final_checklist = client.get("/api/onboarding/checklist", headers=dist_headers).json()
+    assert final_checklist["percent_complete"] == 100
+    assert final_checklist["next_step"] is None
 
     # Admin distributors list reflects 100%
     dist_rows = client.get("/api/admin/distributors", headers=admin_headers).json()["items"]
@@ -320,7 +339,7 @@ def test_dashboards_and_analytics_with_zero_guards(client: TestClient, db_sessio
     dist_ov = client.get("/api/distributor/overview", headers=dist_headers)
     assert dist_ov.status_code == 200
     dist_body = dist_ov.json()
-    assert dist_body["onboarding_percent"] == 40
+    assert dist_body["onboarding_percent"] == 20
     assert dist_body["open_tickets"] == 2
     assert len(dist_body["recent_tickets"]) == 3
     assert {"open_tickets", "onboarding_percent", "documents_pending", "questions_asked", "sparks", "recent_tickets", "steps", "next_step"} <= set(dist_body)

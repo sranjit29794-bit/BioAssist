@@ -1,12 +1,18 @@
-"""Document OCR and mandatory-field validation seam for BioAssist AI.
+"""Document OCR, document-type classification, and mandatory-field validation seam for BioAssist AI.
 
-Teammates will replace the inside of validate_document() with real OCR + extraction
-while preserving the signature, return contract, and MANDATORY_FIELDS constant.
+Supports OCR_BACKEND=stub|real via app.config.get_settings().
+Signature of validate_document() and MANDATORY_FIELDS are FIXED.
 """
 import hashlib
 import importlib
+import logging
 from pathlib import Path
 import re
+
+from app.ai.ocr_engine.fields import _PATTERNS, extract_fields, validate_fields
+from app.config import get_settings
+
+logger = logging.getLogger("bioassist.ocr")
 
 MANDATORY_FIELDS: dict[str, list[str]] = {
     "GST Certificate": ["company_name", "gstin", "registration_date", "address"],
@@ -30,24 +36,70 @@ _SYNTHETIC_VALUES: dict[str, str] = {
     "signature": "Verified digital signature",
 }
 
-_PATTERNS: dict[str, re.Pattern[str]] = {
-    "gstin": re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b"),
-    "pan_number": re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"),
-    "license_number": re.compile(r"(?:License|Licence)\s*(?:No|Number)?[:#\s]+([A-Z0-9/-]{5,30})", re.I),
-    "company_name": re.compile(r"(?:Company|Legal)\s*Name[:\s]+([A-Za-z0-9 .,&-]{3,80})", re.I),
-    "address": re.compile(r"Address[:\s]+([A-Za-z0-9 .,#/-]{6,100})", re.I),
-    "registration_date": re.compile(r"Registration\s*Date[:\s]+([0-9A-Za-z ,/-]{4,30})", re.I),
-    "issue_date": re.compile(r"Issue\s*Date[:\s]+([0-9A-Za-z ,/-]{4,30})", re.I),
-    "valid_until": re.compile(r"Valid\s*Until[:\s]+([0-9A-Za-z ,/-]{4,30})", re.I),
-    "authorized_signatory": re.compile(r"Authorized\s*Signatory[:\s]+([A-Za-z .'-]{3,60})", re.I),
-    "agreement_date": re.compile(r"Agreement\s*Date[:\s]+([0-9A-Za-z ,/-]{4,30})", re.I),
-    "signatory_name": re.compile(r"Signatory\s*Name[:\s]+([A-Za-z .'-]{3,60})", re.I),
-    "signature": re.compile(r"Signature[:\s]+([A-Za-z0-9 ._-]{3,60})", re.I),
+_DOC_TYPE_RULES: dict[str, tuple[tuple[str, int], ...]] = {
+    "GST Certificate": (
+        ("goods and services tax", 4),
+        ("gst certificate", 4),
+        ("gst registration", 3),
+        ("gstin/uin", 3),
+        ("gstin", 3),
+        ("gst no", 2),
+        ("registration date", 1),
+    ),
+    "Trade License": (
+        ("trade license", 4),
+        ("trade licence", 4),
+        ("licence number", 3),
+        ("license number", 3),
+        ("municipal corporation", 2),
+        ("valid until", 1),
+    ),
+    "KYC Form": (
+        ("know your customer", 4),
+        ("kyc form", 4),
+        ("kyc", 3),
+        ("permanent account number", 3),
+        ("pan number", 2),
+        ("pan card", 2),
+        ("authorised signatory", 1),
+        ("authorized signatory", 1),
+    ),
+    "Agreement": (
+        ("distributor agreement", 4),
+        ("hereinafter", 3),
+        ("agreement", 2),
+        ("agreement date", 2),
+        ("signatory name", 2),
+        ("signatory", 1),
+    ),
 }
 
 
+def classify_document_type(text: str) -> str | None:
+    """Keyword-based document type classifier returning a confident doc_type or None."""
+    lowered = " ".join((text or "").lower().split())
+    if not lowered:
+        return None
+
+    scores: dict[str, int] = {}
+    for dtype, weighted_terms in _DOC_TYPE_RULES.items():
+        score = 0
+        for term, weight in weighted_terms:
+            if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", lowered):
+                score += weight
+        scores[dtype] = score
+
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    top_type, top_score = ranked[0]
+    runner_up_score = ranked[1][1] if len(ranked) > 1 else 0
+
+    if top_score >= 3 and top_score > runner_up_score:
+        return top_type
+    return None
+
+
 def _extract_optional_text(file_path: str) -> str:
-    """Attempt lightweight text extraction via PyMuPDF if available, never importing paddleocr."""
+    """Attempt lightweight text extraction via PyMuPDF for stub fallback."""
     path = Path(file_path)
     if path.suffix.lower() != ".pdf":
         return ""
@@ -59,25 +111,24 @@ def _extract_optional_text(file_path: str) -> str:
         return ""
 
 
-def validate_document(file_path: str, doc_type: str) -> dict:
-    """Extract mandatory fields from a compliance document and report completeness.
-
-    Contract (FIXED seam):
-        Returns {
-            "extracted": {field_name: value_or_None, ...},
-            "missing_fields": [missing_field_name, ...],
-            "status": "complete" | "incomplete",
+def _validate_stub(file_path: str, doc_type: str, required: list[str]) -> dict:
+    """Deterministic stub used when OCR_BACKEND=stub."""
+    text = _extract_optional_text(file_path)
+    detected_type = classify_document_type(text) if text else None
+    if detected_type and detected_type != doc_type:
+        return {
+            "extracted": {field: None for field in required},
+            "missing_fields": list(required),
+            "status": "rejected",
+            "reason": "wrong_document",
+            "detected_type": detected_type,
+            "message": f"This looks like a {detected_type}, not a {doc_type}.",
+            "warnings": [],
         }
-    """
-    required = MANDATORY_FIELDS.get(doc_type)
-    if not required:
-        raise ValueError(f"Unsupported doc_type: {doc_type}")
 
     file_name = Path(file_path).name.lower()
     extracted: dict[str, str | None] = {}
 
-    # Explicit filename markers keep demo & synthetic test uploads deterministic.
-    # Check "incomplete" before "complete" because "complete" is a substring of "incomplete".
     if "incomplete" in file_name:
         cutoff = max(1, len(required) - 2)
         for idx, field in enumerate(required):
@@ -86,7 +137,6 @@ def validate_document(file_path: str, doc_type: str) -> dict:
         for field in required:
             extracted[field] = _SYNTHETIC_VALUES[field]
     else:
-        text = _extract_optional_text(file_path)
         digest = hashlib.sha256(file_name.encode("utf-8")).digest()
         missing_count = 1 + (digest[0] % 2)
         missing_start = digest[1] % len(required)
@@ -107,4 +157,90 @@ def validate_document(file_path: str, doc_type: str) -> dict:
         "extracted": extracted,
         "missing_fields": missing_fields,
         "status": status,
+        "reason": None if status == "complete" else "missing_fields",
+        "detected_type": detected_type,
+        "message": (
+            "All required fields verified."
+            if status == "complete"
+            else f"Missing required fields: {', '.join(missing_fields)}."
+        ),
+    }
+
+
+def validate_document(file_path: str, doc_type: str) -> dict:
+    """Extract mandatory fields from a compliance document, verify doc type, and report completeness.
+
+    Contract (FIXED seam):
+        Returns {
+            "extracted": {field_name: value_or_None, ...},
+            "missing_fields": [missing_field_name, ...],
+            "status": "complete" | "incomplete" | "rejected",
+            "detected_type": str | None,
+            "reason": None | "missing_fields" | "wrong_document" | "unreadable",
+            "message": str,
+        }
+    """
+    required = MANDATORY_FIELDS.get(doc_type)
+    if not required:
+        raise ValueError(f"Unsupported doc_type: {doc_type}")
+
+    if get_settings().OCR_BACKEND.strip().lower() != "real":
+        return _validate_stub(file_path, doc_type, required)
+
+    try:
+        from app.ai.ocr_engine import engine as ocr_engine
+
+        ocr_result = ocr_engine.ocr_file(file_path)
+    except Exception as exc:
+        logger.warning("Real OCR extraction failed: %s", type(exc).__name__)
+        return {
+            "extracted": {field: None for field in required},
+            "missing_fields": list(required),
+            "status": "incomplete",
+            "reason": "unreadable",
+            "detected_type": None,
+            "message": "Could not read text from this file. Please upload a clearer PDF, PNG, or JPG.",
+            "error": f"Document extraction failed ({type(exc).__name__}).",
+        }
+
+    text = (ocr_result.full_text or "").strip()
+    if not text:
+        return {
+            "extracted": {field: None for field in required},
+            "missing_fields": list(required),
+            "status": "incomplete",
+            "reason": "unreadable",
+            "detected_type": None,
+            "message": "No readable text was found in this document.",
+            "warnings": [],
+        }
+
+    detected_type = classify_document_type(text)
+    if detected_type is not None and detected_type != doc_type:
+        return {
+            "extracted": {field: None for field in required},
+            "missing_fields": list(required),
+            "status": "rejected",
+            "reason": "wrong_document",
+            "detected_type": detected_type,
+            "message": f"This looks like a {detected_type}, not a {doc_type}.",
+            "warnings": [],
+        }
+
+    raw_extracted = extract_fields(text, required)
+    validated, warnings = validate_fields(raw_extracted)
+    missing_fields = [field for field in required if not validated.get(field)]
+    status = "complete" if not missing_fields else "incomplete"
+    return {
+        "extracted": validated,
+        "missing_fields": missing_fields,
+        "status": status,
+        "reason": None if status == "complete" else "missing_fields",
+        "detected_type": detected_type,
+        "message": (
+            "All required fields verified."
+            if status == "complete"
+            else "Required fields are missing. Please upload a corrected document."
+        ),
+        "warnings": warnings,
     }
