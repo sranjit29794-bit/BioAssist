@@ -1,6 +1,6 @@
 import { http, USE_MOCK } from "./client";
 import { mockError, randomDelay } from "@/mocks";
-import { setMockUserTemporaryPassword } from "@/mocks/auth";
+import { DEMO_USERS, setMockUserTemporaryPassword } from "@/mocks/auth";
 import {
   mockDistributors,
   mockManuals,
@@ -98,27 +98,35 @@ function generateTempPassword() {
 }
 
 /** POST /admin/distributors -> { distributor, temporary_password } */
-export async function createDistributor({ name, email, company, city }) {
+export async function createDistributor({ email }) {
   if (USE_MOCK) {
     await randomDelay(300, 600);
+    const normalizedEmail = String(email || "").trim().toLowerCase();
+    const duplicate =
+      mockDistributors.some((item) => item.email.toLowerCase() === normalizedEmail) ||
+      DEMO_USERS.some((item) => item.email.toLowerCase() === normalizedEmail);
+    if (duplicate) {
+      throw mockError("Email already registered", 409);
+    }
     const temporary_password = generateTempPassword();
     const distributor = {
       id: `dstr_${Date.now()}`,
-      name,
-      email,
-      company,
-      city: city || "—",
+      name: normalizedEmail.split("@")[0] || normalizedEmail,
+      email: normalizedEmail,
+      company: "",
+      city: null,
       status: "active",
+      must_change_password: true,
       onboarding_percent: 0,
       open_tickets: 0,
       joined_at: new Date().toISOString(),
     };
     mockDistributors.unshift(distributor);
     persistMockData.distributors();
-    setMockUserTemporaryPassword({ name, email, company, temporary_password });
+    setMockUserTemporaryPassword({ email: normalizedEmail, temporary_password });
     return { distributor, temporary_password };
   }
-  const { data } = await http.post("/admin/distributors", { name, email, company, city });
+  const { data } = await http.post("/admin/distributors", { email: String(email || "").trim() });
   return data;
 }
 
@@ -129,10 +137,10 @@ export async function resetDistributorPassword(id) {
     const distributor = mockDistributors.find((item) => item.id === id);
     if (!distributor) throw mockError("Distributor not found", 404);
     const temporary_password = generateTempPassword();
+    distributor.must_change_password = true;
+    persistMockData.distributors();
     setMockUserTemporaryPassword({
-      name: distributor.name,
       email: distributor.email,
-      company: distributor.company,
       temporary_password,
     });
     return { temporary_password };

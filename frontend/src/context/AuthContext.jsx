@@ -61,6 +61,14 @@ export function AuthProvider({ children }) {
     return session.user;
   }, []);
 
+  const completeProfile = useCallback(async (payload) => {
+    const session = await authApi.completeProfile(payload);
+    writeSession(session);
+    setToken(session.token);
+    setUser(session.user);
+    return session.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await authApi.logout();
@@ -80,9 +88,10 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user),
       login,
       changePassword,
+      completeProfile,
       logout,
     }),
-    [user, token, loading, login, changePassword, logout]
+    [user, token, loading, login, changePassword, completeProfile, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

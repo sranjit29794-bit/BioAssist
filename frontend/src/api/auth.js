@@ -11,6 +11,7 @@ function normalizeUser(user) {
   if (!user) return user;
   return {
     ...user,
+    city: user.city ?? null,
     role: normalizeRole(user.role),
     must_change_password: Boolean(user.must_change_password),
   };
@@ -45,6 +46,17 @@ export async function changePassword({ current_password, new_password }) {
     return { ...session, user: normalizeUser(session.user) };
   }
   const { data } = await http.post("/auth/change-password", { current_password, new_password });
+  return { ...data, user: normalizeUser(data?.user) };
+}
+
+/** POST /auth/complete-profile -> { token, user } */
+export async function completeProfile({ name, company, city, new_password }) {
+  if (USE_MOCK) {
+    await randomDelay(300, 600);
+    const session = await mockAuth.completeProfile({ name, company, city, new_password });
+    return { ...session, user: normalizeUser(session.user) };
+  }
+  const { data } = await http.post("/auth/complete-profile", { name, company, city, new_password });
   return { ...data, user: normalizeUser(data?.user) };
 }
 

@@ -16,6 +16,7 @@ class UserOut(BaseModel):
     email: str
     role: str
     company: str
+    city: str | None = None
     must_change_password: bool
 
 
@@ -27,6 +28,27 @@ class TokenResponse(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def check_strength(cls, value: str) -> str:
+        validate_password_strength(value)
+        return value
+
+
+class CompleteProfileRequest(BaseModel):
+    name: str
+    company: str
+    city: str
+    new_password: str
+
+    @field_validator("name", "company", "city")
+    @classmethod
+    def check_trimmed_text(cls, value: str) -> str:
+        trimmed = value.strip()
+        if len(trimmed) < 2 or len(trimmed) > 100:
+            raise ValueError("Must be between 2 and 100 characters.")
+        return trimmed
 
     @field_validator("new_password")
     @classmethod

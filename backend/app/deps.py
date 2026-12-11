@@ -12,6 +12,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 PASSWORD_CHANGE_ALLOWLIST = {
     "/api/auth/me",
     "/api/auth/change-password",
+    "/api/auth/complete-profile",
 }
 
 

@@ -4,9 +4,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 
 class DistributorCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
     email: EmailStr
-    company: str = Field(min_length=1, max_length=200)
 
 
 class DistributorUpdate(BaseModel):
@@ -21,7 +19,7 @@ class DistributorOut(BaseModel):
     name: str
     email: str
     company: str
-    city: str = "—"
+    city: str | None = None
     status: Literal["active", "inactive"]
     is_active: bool
     onboarding_percent: int

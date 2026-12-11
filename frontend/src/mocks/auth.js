@@ -1,5 +1,6 @@
 import { readSession } from "@/lib/session";
 import { loadMockState, registerMockReset, saveMockState } from "./storage";
+import { mockDistributors, persistMockData } from "./data";
 import { mockError } from "./index";
 
 /** Normalizes legacy role strings ("admin", "user", etc.) to ADMIN or DISTRIBUTOR. */
@@ -18,6 +19,7 @@ const INITIAL_DEMO_USERS = [
     password: "demo1234",
     role: "DISTRIBUTOR",
     company: "Medisys West Diagnostics",
+    city: "Pune",
     must_change_password: false,
   },
   {
@@ -27,6 +29,7 @@ const INITIAL_DEMO_USERS = [
     password: "demo1234",
     role: "ADMIN",
     company: "Biorad Medisys",
+    city: null,
     must_change_password: false,
   },
   {
@@ -36,6 +39,7 @@ const INITIAL_DEMO_USERS = [
     password: "temp1234",
     role: "DISTRIBUTOR",
     company: "Apex Diagnostics",
+    city: null,
     must_change_password: true,
   },
 ];
@@ -50,9 +54,10 @@ registerMockReset(() => {
   DEMO_USERS.splice(0, DEMO_USERS.length, ...JSON.parse(JSON.stringify(INITIAL_DEMO_USERS)));
 });
 
-function publicUser({ password, role, must_change_password, ...user }) {
+function publicUser({ password, role, must_change_password, city, ...user }) {
   return {
     ...user,
+    city: city ?? null,
     role: normalizeRole(role),
     must_change_password: Boolean(must_change_password),
   };
@@ -110,23 +115,79 @@ export async function changePassword({ current_password, new_password }) {
   };
 }
 
+export async function completeProfile({ name, company, city, new_password }) {
+  const session = readSession();
+  if (!session?.user) throw mockError("Not authenticated.", 401);
+  const match = DEMO_USERS.find(
+    (user) => user.email.toLowerCase() === String(session.user.email || "").toLowerCase()
+  );
+  if (!match) throw mockError("User not found.", 404);
+  if (normalizeRole(match.role) !== "DISTRIBUTOR") {
+    throw mockError("Insufficient permissions", 403);
+  }
+  if (!match.must_change_password) {
+    throw mockError("Profile is already completed; ask an admin to reset your password if needed", 403);
+  }
+
+  const trimmedName = String(name || "").trim();
+  const trimmedCompany = String(company || "").trim();
+  const trimmedCity = String(city || "").trim();
+  if (trimmedName.length < 2 || trimmedName.length > 100) {
+    throw mockError("Full name must be between 2 and 100 characters.", 422);
+  }
+  if (trimmedCompany.length < 2 || trimmedCompany.length > 100) {
+    throw mockError("Company name must be between 2 and 100 characters.", 422);
+  }
+  if (trimmedCity.length < 2 || trimmedCity.length > 100) {
+    throw mockError("City must be between 2 and 100 characters.", 422);
+  }
+  if (!new_password || new_password.length < 8 || !/[A-Za-z]/.test(new_password) || !/[0-9]/.test(new_password)) {
+    throw mockError("New password must be at least 8 characters with at least one letter and one number.", 422);
+  }
+  if (new_password === match.password) {
+    throw mockError("New password must differ from temporary password", 400);
+  }
+
+  match.name = trimmedName;
+  match.company = trimmedCompany;
+  match.city = trimmedCity;
+  match.password = new_password;
+  match.must_change_password = false;
+  persistUsers();
+
+  const dist = mockDistributors.find(
+    (item) => item.email.toLowerCase() === match.email.toLowerCase()
+  );
+  if (dist) {
+    dist.name = trimmedName;
+    dist.company = trimmedCompany;
+    dist.city = trimmedCity;
+    dist.must_change_password = false;
+    persistMockData.distributors();
+  }
+
+  return {
+    token: `mock.${match.role.toLowerCase()}.${Date.now()}`,
+    user: publicUser(match),
+  };
+}
+
 /** Creates or updates a mock distributor user's temporary password in mock mode. */
-export function setMockUserTemporaryPassword({ name, email, company, temporary_password }) {
+export function setMockUserTemporaryPassword({ email, temporary_password }) {
   const normalizedEmail = String(email || "").trim().toLowerCase();
   const existing = DEMO_USERS.find((user) => user.email.toLowerCase() === normalizedEmail);
   if (existing) {
     existing.password = temporary_password;
     existing.must_change_password = true;
-    if (name) existing.name = name;
-    if (company) existing.company = company;
   } else {
     DEMO_USERS.push({
       id: `usr_${Date.now()}`,
-      name,
+      name: normalizedEmail.split("@")[0] || normalizedEmail,
       email: normalizedEmail,
       password: temporary_password,
       role: "DISTRIBUTOR",
-      company,
+      company: "",
+      city: null,
       must_change_password: true,
     });
   }

@@ -43,7 +43,7 @@ def _distributor_out(db: Session, user: User, total_steps: int) -> DistributorOu
         name=user.name,
         email=user.email,
         company=user.company,
-        city="—",
+        city=user.city,
         status="active" if user.is_active else "inactive",
         is_active=user.is_active,
         onboarding_percent=onboarding_percent,
@@ -93,12 +93,14 @@ def create_distributor(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
     temporary_password = generate_temporary_password(12)
+    placeholder_name = (email.split("@", 1)[0] or email)[:120]
     user = User(
-        name=payload.name.strip(),
+        name=placeholder_name,
         email=email,
         password_hash=hash_password(temporary_password),
         role="DISTRIBUTOR",
-        company=payload.company.strip(),
+        company="",
+        city=None,
         is_active=True,
         must_change_password=True,
     )

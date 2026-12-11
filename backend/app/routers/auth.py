@@ -4,9 +4,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, require_role
 from app.models.user import User
-from app.schemas.auth import ChangePasswordRequest, LoginRequest, TokenResponse, UserOut
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    CompleteProfileRequest,
+    LoginRequest,
+    TokenResponse,
+    UserOut,
+)
 from app.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -97,6 +103,38 @@ def change_password(
             detail="New password must differ from current password",
         )
 
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.password_changed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+
+    token = create_access_token(user.id, user.role)
+    return TokenResponse(token=token, user=UserOut.model_validate(user))
+
+
+@router.post("/complete-profile", response_model=TokenResponse)
+def complete_profile(
+    payload: CompleteProfileRequest,
+    user: User = Depends(require_role("DISTRIBUTOR")),
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Complete distributor profile and replace temporary password on first login."""
+    if not user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Profile is already completed; ask an admin to reset your password if needed",
+        )
+
+    if verify_password(payload.new_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must differ from temporary password",
+        )
+
+    user.name = payload.name
+    user.company = payload.company
+    user.city = payload.city
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
     user.password_changed_at = datetime.now(timezone.utc)

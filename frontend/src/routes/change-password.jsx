@@ -13,5 +13,5 @@ export const Route = createFileRoute("/change-password")({
     }
   },
   component: lazyRouteComponent(() => import("@/pages/ChangePassword")),
-  head: () => ({ meta: [{ title: "Change password · BioAssist AI" }] }),
+  head: () => ({ meta: [{ title: "Complete your profile · BioAssist AI" }] }),
 });

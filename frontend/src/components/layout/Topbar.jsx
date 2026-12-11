@@ -118,7 +118,11 @@ export default function Topbar({ portal, onOpenPalette, onOpenNav }) {
               <div className="px-2.5 py-2">
                 <p className="text-[12.5px] font-medium text-ink">{user?.name || "Guest"}</p>
                 <p className="truncate text-[11.5px] text-ink/45">{user?.email}</p>
-                <p className="mt-1 text-[11px] text-ink/40">{user?.company}</p>
+                {(user?.company?.trim() || user?.city?.trim()) && (
+                  <p className="mt-1 text-[11px] text-ink/40">
+                    {[user?.company?.trim(), user?.city?.trim()].filter(Boolean).join(" · ")}
+                  </p>
+                )}
               </div>
               <DropdownMenu.Separator className="my-1 h-px bg-slate-100" />
               <DropdownMenu.Item

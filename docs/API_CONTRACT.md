@@ -18,9 +18,10 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Area | Function | Method & Path | Response Shape |
 | --- | --- | --- | --- |
 | Health | — | `GET /api/health` | `{ status, database: "connected" \| "unreachable", version }` |
-| Auth | `login` | `POST /auth/login` | `{ token, user: { id, name, email, role, company, must_change_password } }` (`role`: `DISTRIBUTOR` \| `ADMIN`) |
+| Auth | `login` | `POST /auth/login` | `{ token, user: { id, name, email, role, company, city, must_change_password } }` (`role`: `DISTRIBUTOR` \| `ADMIN`) |
 | Auth | `me` | `GET /auth/me` | `user` |
 | Auth | `changePassword` | `POST /auth/change-password` | `{ token, user }` (body: `{ current_password, new_password }`; returns fresh token with `must_change_password: false`) |
+| Auth | `completeProfile` | `POST /auth/complete-profile` | `{ token, user }` (DISTRIBUTOR only while `must_change_password: true`; body: `{ name, company, city, new_password }`; returns fresh token with `must_change_password: false`) |
 | Auth | `logout` | `POST /auth/logout` | `{ detail }` |
 | Distributor Dashboard | `getDistributorOverview` | `GET /distributor/overview` | `{ open_tickets, onboarding_percent, documents_pending, questions_asked, sparks, recent_tickets, steps, next_step }` |
 | Chat | `listConversations` | `GET /chat/conversations` | `{ items }` |
@@ -47,7 +48,7 @@ All endpoints are served under `VITE_API_BASE_URL` (default: `http://localhost:8
 | Files | — | `GET /files/{kind}/{id}/{name}` | Protected binary file download (owner or `ADMIN`) |
 | Admin | `getAdminOverview` | `GET /admin/overview` | `{ stats, trends, sparks, questions_per_day, tickets_by_category, latest_tickets, system_health }` |
 | Admin | `listDistributors` | `GET /admin/distributors?status=` | `{ items }` |
-| Admin | `createDistributor` | `POST /admin/distributors` | `{ distributor, temporary_password }` (body: `{ name, email, company, city? }`, `201`; duplicate email `409`) |
+| Admin | `createDistributor` | `POST /admin/distributors` | `{ distributor, temporary_password }` (body: `{ email }`, `201`; duplicate email `409`; sets `must_change_password: true`) |
 | Admin | `updateDistributor` | `PUT /admin/distributors/{id}` (also `PATCH`) | `distributor` (body: `{ name?, company?, is_active?, status? }`) |
 | Admin | `resetDistributorPassword` | `POST /admin/distributors/{id}/reset-password` | `{ temporary_password }` |
 | Admin | `listManuals` | `GET /admin/knowledge` (also `GET /admin/knowledge/{id}`) | `{ items, total }` |

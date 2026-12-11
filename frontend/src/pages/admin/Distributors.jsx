@@ -107,9 +107,10 @@ export default function Distributors() {
     setToggling(true);
     try {
       await updateDistributor(pending.id, { status: next });
+      const label = pending.company?.trim() || pending.email;
       toast.success(
         next === "active" ? "Distributor activated" : "Distributor deactivated",
-        `${pending.company} is now ${next}.`
+        `${label} is now ${next}.`
       );
       setPending(null);
       refresh();
@@ -125,15 +126,22 @@ export default function Distributors() {
       key: "name",
       header: "Distributor",
       sortable: true,
-      render: (row) => (
-        <div className="flex items-center gap-2.5">
-          <Avatar name={row.name} size="sm" />
-          <div className="min-w-0">
-            <p className="truncate text-[12.5px] font-medium text-ink">{row.name}</p>
-            <p className="truncate text-[11px] text-ink/45">{row.email}</p>
+      render: (row) => {
+        const pendingSetup = Boolean(row.must_change_password) || !row.company?.trim();
+        const displayName = pendingSetup ? row.email : row.name;
+        return (
+          <div className="flex items-center gap-2.5">
+            <Avatar name={displayName} size="sm" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="truncate text-[12.5px] font-medium text-ink">{displayName}</p>
+                {pendingSetup && <Badge tone="warning">Pending setup</Badge>}
+              </div>
+              <p className="truncate text-[11px] text-ink/45">{row.email}</p>
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       key: "company",
@@ -141,8 +149,8 @@ export default function Distributors() {
       sortable: true,
       render: (row) => (
         <div className="min-w-0">
-          <p className="truncate text-[12.5px] text-ink/80">{row.company}</p>
-          <p className="truncate text-[11px] text-ink/40">{row.city}</p>
+          <p className="truncate text-[12.5px] text-ink/80">{row.company?.trim() ? row.company : "-"}</p>
+          <p className="truncate text-[11px] text-ink/40">{row.city?.trim() ? row.city : "-"}</p>
         </div>
       ),
     },
@@ -281,7 +289,11 @@ export default function Distributors() {
         }}
         title="Temporary password"
         description={
-          tempCredential ? `Credentials for ${tempCredential.name} (${tempCredential.email})` : ""
+          tempCredential
+            ? tempCredential.company?.trim()
+              ? `Credentials for ${tempCredential.name} (${tempCredential.email})`
+              : `Credentials for ${tempCredential.email}`
+            : ""
         }
         size="sm"
         footer={
@@ -323,8 +335,8 @@ export default function Distributors() {
         description={
           pending
             ? pending.status === "active"
-              ? `${pending.company} will lose access to the distributor portal and its open requests stay in the queue.`
-              : `${pending.company} will regain access to the distributor portal and can continue onboarding.`
+              ? `${pending.company?.trim() || pending.email} will lose access to the distributor portal and its open requests stay in the queue.`
+              : `${pending.company?.trim() || pending.email} will regain access to the distributor portal and can continue onboarding.`
             : ""
         }
         confirmLabel={pending?.status === "active" ? "Deactivate" : "Activate"}

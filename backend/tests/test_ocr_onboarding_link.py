@@ -78,10 +78,10 @@ def test_onboarding_end_to_end_doc_linking_reopen_isolation_and_guards(
     admin_headers = _headers(_login(client, "admin@demo.com", "demo1234"))
     kaveri_headers = _headers(_login(client, "kaveri@demo.com", "demo1234"))
 
-    # Create a clean distributor (fresh_user@demo.com) and finish forced password change
+    # Create a clean distributor (cleanlink@demo.com) and finish forced password change
     created = client.post(
         "/api/admin/distributors",
-        json={"name": "Clean Link Dist", "email": "cleanlink@demo.com", "company": "Link Labs"},
+        json={"email": "cleanlink@demo.com"},
         headers=admin_headers,
     ).json()
     temp_pw = created["temporary_password"]

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { motion, useAnimationControls, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, ArrowRight, Building2, Eye, EyeOff, MapPin, User } from "lucide-react";
 import Button from "@/components/kit/Button";
 import toast from "@/components/kit/toast";
 import { useAuth } from "@/context/AuthContext";
@@ -9,17 +9,50 @@ import { fieldErrors, unwrapError } from "@/api/client";
 import { homeForRole } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
+const inputClass = (invalid) =>
+  cn(
+    "h-12 w-full rounded-xl border bg-white pl-10 pr-11 text-sm text-ink transition-all duration-200 placeholder:text-ink/35",
+    "focus:outline-none focus:ring-4",
+    invalid
+      ? "border-danger/60 focus:border-danger focus:ring-danger/10"
+      : "border-slate-200 focus:border-aqua focus:ring-aqua/15"
+  );
+
+function TextInput({ id, name, label, value, onChange, error, placeholder, autoComplete, icon: Icon }) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-[12.5px] font-medium text-ink/70">
+        {label}
+      </label>
+      <div className="relative">
+        <Icon
+          className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink/35"
+          aria-hidden="true"
+        />
+        <input
+          id={id}
+          name={name}
+          type="text"
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          aria-invalid={Boolean(error)}
+          className={cn(inputClass(Boolean(error)), "pr-3.5")}
+        />
+      </div>
+      {error && (
+        <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-danger">
+          <AlertCircle className="size-3.5" aria-hidden="true" />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PasswordInput({ id, label, value, onChange, error, autoComplete }) {
   const [show, setShow] = useState(false);
-
-  const fieldClass = (invalid) =>
-    cn(
-      "h-12 w-full rounded-xl border bg-white pl-10 pr-11 text-sm text-ink transition-all duration-200 placeholder:text-ink/35",
-      "focus:outline-none focus:ring-4",
-      invalid
-        ? "border-danger/60 focus:border-danger focus:ring-danger/10"
-        : "border-slate-200 focus:border-aqua focus:ring-aqua/15"
-    );
 
   return (
     <div>
@@ -47,7 +80,7 @@ function PasswordInput({ id, label, value, onChange, error, autoComplete }) {
           onChange={(event) => onChange(event.target.value)}
           placeholder="••••••••"
           aria-invalid={Boolean(error)}
-          className={fieldClass(Boolean(error))}
+          className={inputClass(Boolean(error))}
         />
         <button
           type="button"
@@ -68,18 +101,38 @@ function PasswordInput({ id, label, value, onChange, error, autoComplete }) {
   );
 }
 
+function getInitialProfileValues(user) {
+  const emailLocal = String(user?.email || "").split("@")[0].trim().toLowerCase();
+  const company = String(user?.company || "").trim();
+  const rawName = String(user?.name || "").trim();
+  const name = rawName && (company || rawName.toLowerCase() !== emailLocal) ? rawName : "";
+  const rawCity = String(user?.city || "").trim();
+  const city = rawCity && rawCity !== "—" && rawCity !== "-" ? rawCity : "";
+  return { name, company, city };
+}
+
 export default function ChangePasswordForm() {
-  const { user, changePassword, logout } = useAuth();
+  const { user, completeProfile, logout } = useAuth();
   const navigate = useNavigate();
   const reduce = useReducedMotion();
   const shake = useAnimationControls();
 
-  const [currentPassword, setCurrentPassword] = useState("");
+  const initial = getInitialProfileValues(user);
+  const [name, setName] = useState(initial.name);
+  const [company, setCompany] = useState(initial.company);
+  const [city, setCity] = useState(initial.city);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const next = getInitialProfileValues(user);
+    setName((prev) => prev || next.name);
+    setCompany((prev) => prev || next.company);
+    setCity((prev) => prev || next.city);
+  }, [user]);
 
   const runShake = () => {
     if (reduce) return;
@@ -88,8 +141,18 @@ export default function ChangePasswordForm() {
 
   const validate = () => {
     const next = {};
-    if (!currentPassword) {
-      next.current_password = "Enter your current temporary password.";
+    const trimmedName = name.trim();
+    const trimmedCompany = company.trim();
+    const trimmedCity = city.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 100) {
+      next.name = "Enter your full name (2 to 100 characters).";
+    }
+    if (trimmedCompany.length < 2 || trimmedCompany.length > 100) {
+      next.company = "Enter your company name (2 to 100 characters).";
+    }
+    if (trimmedCity.length < 2 || trimmedCity.length > 100) {
+      next.city = "Enter your city (2 to 100 characters).";
     }
     if (
       newPassword.length < 8 ||
@@ -97,8 +160,6 @@ export default function ChangePasswordForm() {
       !/[0-9]/.test(newPassword)
     ) {
       next.new_password = "Use at least 8 characters with at least one letter and one number.";
-    } else if (newPassword === currentPassword) {
-      next.new_password = "New password must differ from your current password.";
     }
     if (confirmPassword !== newPassword) {
       next.confirm_password = "Passwords do not match.";
@@ -118,11 +179,13 @@ export default function ChangePasswordForm() {
 
     setSubmitting(true);
     try {
-      const updatedUser = await changePassword({
-        current_password: currentPassword,
+      const updatedUser = await completeProfile({
+        name: name.trim(),
+        company: company.trim(),
+        city: city.trim(),
         new_password: newPassword,
       });
-      toast.success("Password updated", "Your account is ready.");
+      toast.success("Profile completed", "Your account is ready.");
       navigate({ to: homeForRole(updatedUser.role), replace: true });
     } catch (error) {
       setErrors((prev) => ({ ...prev, ...fieldErrors(error) }));
@@ -139,25 +202,58 @@ export default function ChangePasswordForm() {
     >
       <div className="mb-6">
         <h2 className="font-heading text-[22px] font-semibold tracking-tight text-ink">
-          Set a new password
+          Complete your profile
         </h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
           {user?.email ? `Signed in as ${user.email}. ` : ""}
-          Replace your temporary password before opening your portal.
+          Enter your details and set a new password before opening your portal.
         </p>
       </div>
 
       <form noValidate onSubmit={submit} className="space-y-4">
-        <PasswordInput
-          id="current-password"
-          label="Current (temporary) password"
-          value={currentPassword}
+        <TextInput
+          id="full-name"
+          name="name"
+          label="Full name"
+          value={name}
           onChange={(value) => {
-            setCurrentPassword(value);
-            if (errors.current_password) setErrors((prev) => ({ ...prev, current_password: undefined }));
+            setName(value);
+            if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }));
           }}
-          error={errors.current_password}
-          autoComplete="current-password"
+          error={errors.name}
+          placeholder="Ananya Rao"
+          autoComplete="name"
+          icon={User}
+        />
+
+        <TextInput
+          id="company-name"
+          name="company"
+          label="Company name"
+          value={company}
+          onChange={(value) => {
+            setCompany(value);
+            if (errors.company) setErrors((prev) => ({ ...prev, company: undefined }));
+          }}
+          error={errors.company}
+          placeholder="Medisys West Diagnostics"
+          autoComplete="organization"
+          icon={Building2}
+        />
+
+        <TextInput
+          id="city"
+          name="city"
+          label="City"
+          value={city}
+          onChange={(value) => {
+            setCity(value);
+            if (errors.city) setErrors((prev) => ({ ...prev, city: undefined }));
+          }}
+          error={errors.city}
+          placeholder="Pune"
+          autoComplete="address-level2"
+          icon={MapPin}
         />
 
         <PasswordInput
@@ -195,7 +291,7 @@ export default function ChangePasswordForm() {
         )}
 
         <Button type="submit" size="lg" loading={submitting} className="w-full">
-          Update password
+          Complete profile
           {!submitting && <ArrowRight className="size-4" aria-hidden="true" />}
         </Button>
       </form>

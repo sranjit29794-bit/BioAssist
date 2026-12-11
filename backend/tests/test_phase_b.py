@@ -245,7 +245,7 @@ def test_onboarding_math_and_lazy_creation(client: TestClient, db_session: Sessi
     # Create a brand new distributor with zero UserOnboarding rows and complete password change
     created = client.post(
         "/api/admin/distributors",
-        json={"name": "Fresh Dist", "email": "fresh@demo.com", "company": "Fresh Co"},
+        json={"email": "fresh@demo.com"},
         headers=admin_headers,
     ).json()
     temp_pw = created["temporary_password"]
