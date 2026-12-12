@@ -8,6 +8,7 @@ build/
 .vinxi/
 .tanstack/
 .vite/
+.netlify/
 coverage/
 *.local
 

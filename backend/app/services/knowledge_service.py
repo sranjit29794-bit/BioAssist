@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai import llm, retriever
 from app.config import get_settings
-from app.database import SessionLocal
+from app.database import SessionLocal, open_rag_db, use_rag_db
 from app.models.knowledge import KnowledgeDocument
+from app.models.knowledge_chunk import KnowledgeChunk
 from app.models.product import Product
 from app.models.user import User, new_uuid, utc_now
 from app.schemas.knowledge import (
@@ -312,46 +313,47 @@ def run_ingestion_task(
                 db.commit()
 
         try:
-            if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
-                from app.ai.rag import ingest as rag_ingest
+            with use_rag_db(db):
+                if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+                    from app.ai.rag import ingest as rag_ingest
 
-                result = rag_ingest.ingest_manual_detailed(
-                    doc_id,
-                    abs_file_path,
-                    title,
-                    product_name,
-                    product_id=product_id,
-                    version=version,
-                    document_type=doc_type,
-                    active_status=is_active,
-                    status_callback=_update_stage,
-                )
-                chunk_count = int(result["chunk_count"])
-                page_count = int(result["page_count"])
-            else:
-                sig = inspect.signature(retriever.ingest_manual)
-                params = sig.parameters
-                has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-                extra_kwargs = {}
-                for k_name, k_val in (
-                    ("product_id", product_id),
-                    ("version", version),
-                    ("document_type", doc_type),
-                    ("active_status", is_active),
-                    ("status_callback", _update_stage),
-                ):
-                    if has_kwargs or k_name in params:
-                        extra_kwargs[k_name] = k_val
-                chunk_count = int(
-                    retriever.ingest_manual(
+                    result = rag_ingest.ingest_manual_detailed(
                         doc_id,
                         abs_file_path,
                         title,
                         product_name,
-                        **extra_kwargs,
+                        product_id=product_id,
+                        version=version,
+                        document_type=doc_type,
+                        active_status=is_active,
+                        status_callback=_update_stage,
                     )
-                )
-                page_count = None
+                    chunk_count = int(result["chunk_count"])
+                    page_count = int(result["page_count"])
+                else:
+                    sig = inspect.signature(retriever.ingest_manual)
+                    params = sig.parameters
+                    has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                    extra_kwargs = {}
+                    for k_name, k_val in (
+                        ("product_id", product_id),
+                        ("version", version),
+                        ("document_type", doc_type),
+                        ("active_status", is_active),
+                        ("status_callback", _update_stage),
+                    ):
+                        if has_kwargs or k_name in params:
+                            extra_kwargs[k_name] = k_val
+                    chunk_count = int(
+                        retriever.ingest_manual(
+                            doc_id,
+                            abs_file_path,
+                            title,
+                            product_name,
+                            **extra_kwargs,
+                        )
+                    )
+                    page_count = None
 
             doc_done = db.get(KnowledgeDocument, doc_id)
             if doc_done:
@@ -383,9 +385,10 @@ def set_manual_active_status(db: Session, doc_id: str, is_active: bool) -> Knowl
     db.commit()
     db.refresh(doc)
     try:
-        retriever.set_manual_active(doc.id, bool(doc.is_active))
+        with use_rag_db(db):
+            retriever.set_manual_active(doc.id, bool(doc.is_active))
     except Exception as exc:
-        logger.warning("Chroma active_status sync skipped for %s: %s", doc.id, type(exc).__name__)
+        logger.warning("Vector active_status sync skipped for %s: %s", doc.id, type(exc).__name__)
     uploader = db.get(User, doc.uploaded_by) if doc.uploaded_by else None
     return serialize_manual(doc, product, uploader)
 
@@ -410,7 +413,8 @@ def delete_manual_record(db: Session, doc_id: str) -> KnowledgeManualDeleteRespo
     warning: str | None = None
 
     try:
-        retriever.delete_manual(doc.id)
+        with use_rag_db(db):
+            retriever.delete_manual(doc.id)
     except Exception as exc:
         logger.warning("Vector delete failed for %s: %s", doc.id, type(exc).__name__)
         warning = f"Vector cleanup warning: {type(exc).__name__}"
@@ -426,16 +430,51 @@ def delete_manual_record(db: Session, doc_id: str) -> KnowledgeManualDeleteRespo
     return KnowledgeManualDeleteResponse(id=deleted_id, warning=warning)
 
 
+def ensure_upload_dir() -> None:
+    """Create configured UPLOAD_DIR (including mounted Railway volumes like /data/uploads) on startup."""
+    try:
+        settings = get_settings()
+        if settings.STORAGE_BACKEND.strip().lower() == "local":
+            get_storage()
+    except Exception as exc:
+        logger.warning("Startup upload directory check skipped: %s", type(exc).__name__)
+
+
+def ensure_model_cache_dirs() -> None:
+    """Propagate and create runtime HuggingFace / PaddleX cache dirs (e.g. under /data on Railway)."""
+    settings = get_settings()
+    if settings.OCR_DISABLE_MODEL_SOURCE_CHECK:
+        os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+
+    for env_var, configured_path in (
+        ("HF_HOME", settings.HF_HOME),
+        ("PADDLE_PDX_CACHE_HOME", settings.PADDLE_PDX_CACHE_HOME),
+    ):
+        value = (configured_path or os.environ.get(env_var, "")).strip()
+        if not value:
+            continue
+        os.environ[env_var] = value
+        try:
+            Path(value).expanduser().mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            logger.warning("Startup cache directory check skipped for %s: %s", env_var, type(exc).__name__)
+
+
 def mark_interrupted_jobs_failed(bind_engine: Engine | None = None) -> int:
     """Mark any knowledge_documents left mid-pipeline after restart as 'failed'."""
-    session_factory = (
-        sessionmaker(autocommit=False, autoflush=False, bind=bind_engine, class_=Session)
-        if bind_engine is not None
-        else SessionLocal
-    )
     active_stages = ("extracting", "chunking", "embedding", "indexing", "processing")
     try:
-        with session_factory() as db:
+        if bind_engine is not None:
+            factory = sessionmaker(autocommit=False, autoflush=False, bind=bind_engine, class_=Session)
+            with factory() as db:
+                result = db.execute(
+                    update(KnowledgeDocument)
+                    .where(KnowledgeDocument.status.in_(active_stages))
+                    .values(status="failed", error="Interrupted by restart")
+                )
+                db.commit()
+                return int(result.rowcount or 0)
+        with open_rag_db() as db:
             result = db.execute(
                 update(KnowledgeDocument)
                 .where(KnowledgeDocument.status.in_(active_stages))
@@ -445,4 +484,56 @@ def mark_interrupted_jobs_failed(bind_engine: Engine | None = None) -> int:
             return int(result.rowcount or 0)
     except Exception as exc:
         logger.warning("Startup knowledge job recovery skipped: %s", type(exc).__name__)
+        return 0
+
+
+def verify_indexed_manuals_integrity(bind_engine: Engine | None = None) -> int:
+    """Flag any 'indexed' manual whose PDF file or pgvector chunks are missing as 'failed' ('Re-upload required')."""
+
+    def _run_check(db: Session) -> int:
+        indexed_docs = db.scalars(
+            select(KnowledgeDocument).where(KnowledgeDocument.status == "indexed")
+        ).all()
+        if not indexed_docs:
+            return 0
+
+        chunk_counts = {
+            doc_id: int(cnt)
+            for doc_id, cnt in db.execute(
+                select(KnowledgeChunk.document_id, func.count()).group_by(KnowledgeChunk.document_id)
+            ).all()
+        }
+        storage = get_storage()
+        is_local = get_settings().STORAGE_BACKEND.strip().lower() == "local"
+
+        updated = 0
+        for doc in indexed_docs:
+            has_vectors = chunk_counts.get(doc.id, 0) > 0
+            has_file = True
+            if is_local:
+                try:
+                    storage.resolve_relative_path(doc.file_path)
+                except Exception:
+                    has_file = False
+
+            if not has_file or not has_vectors:
+                doc.status = "failed"
+                doc.chunk_count = 0
+                doc.error = "Re-upload required"
+                db.add(doc)
+                updated += 1
+
+        if updated:
+            db.commit()
+        return updated
+
+    try:
+        if bind_engine is not None:
+            factory = sessionmaker(autocommit=False, autoflush=False, bind=bind_engine, class_=Session)
+            with factory() as db:
+                return _run_check(db)
+        with open_rag_db() as db:
+            return _run_check(db)
+    except Exception as exc:
+        logger.warning("Startup indexed manual verification skipped: %s", type(exc).__name__)
         return 0

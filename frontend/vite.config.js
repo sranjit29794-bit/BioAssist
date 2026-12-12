@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
+import netlify from "@netlify/vite-plugin-tanstack-start";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -31,6 +32,7 @@ export default defineConfig({
   },
   plugins: [
     tanstackStart({ srcDirectory: "src" }),
+    netlify(),
     react(),
   ],
 });

@@ -1,4 +1,4 @@
-"""Idempotent script to re-ingest all 'indexed' knowledge_documents into ChromaDB.
+"""Idempotent script to re-ingest all 'indexed' knowledge_documents into PostgreSQL pgvector.
 
 Usage:
     python scripts/reindex.py
@@ -14,7 +14,7 @@ from sqlalchemy import select  # noqa: E402
 
 from app.ai import retriever  # noqa: E402
 from app.config import BACKEND_DIR, get_settings  # noqa: E402
-from app.database import SessionLocal  # noqa: E402
+from app.database import SessionLocal, use_rag_db  # noqa: E402
 from app.models.knowledge import KnowledgeDocument  # noqa: E402
 from app.models.product import Product  # noqa: E402
 
@@ -56,17 +56,18 @@ def main() -> int:
                     from app.ai.rag import ingest as rag_ingest
                     from app.models.user import utc_now
 
-                    retriever.delete_manual(doc.id)
-                    result = rag_ingest.ingest_manual_detailed(
-                        doc.id,
-                        str(resolved),
-                        doc.title,
-                        product_name,
-                        product_id=doc.product_id,
-                        version=doc.version,
-                        document_type=doc.document_type or "Operator Manual",
-                        active_status=bool(doc.is_active),
-                    )
+                    with use_rag_db(db):
+                        retriever.delete_manual(doc.id)
+                        result = rag_ingest.ingest_manual_detailed(
+                            doc.id,
+                            str(resolved),
+                            doc.title,
+                            product_name,
+                            product_id=doc.product_id,
+                            version=doc.version,
+                            document_type=doc.document_type or "Operator Manual",
+                            active_status=bool(doc.is_active),
+                        )
                     doc.chunk_count = result["chunk_count"]
                     doc.page_count = result["page_count"]
                     doc.indexed_at = utc_now()

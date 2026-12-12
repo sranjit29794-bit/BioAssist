@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.database import Base, get_db  # noqa: E402
+from app.database import Base, get_db, use_rag_db  # noqa: E402
 from app.main import app  # noqa: E402
 from scripts.seed import seed_database  # noqa: E402
 
@@ -40,7 +40,8 @@ def db_session() -> Generator[Session, None, None]:
     session = TestingSession()
     seed_database(session)
     try:
-        yield session
+        with use_rag_db(session):
+            yield session
     finally:
         session.close()
         Base.metadata.drop_all(bind=engine)

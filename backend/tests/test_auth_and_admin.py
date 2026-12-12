@@ -36,10 +36,70 @@ def test_health_connected_and_unreachable(client: TestClient, monkeypatch: pytes
     assert "sqlite" not in repr(down_body).lower()
 
 
-def test_production_refuses_placeholder_jwt_secret() -> None:
+def test_production_refuses_placeholder_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    valid = {
+        "ENV": "production",
+        "JWT_SECRET": "x" * 32,
+        "FRONTEND_ORIGINS": "https://bioassist.netlify.app",
+        "DATABASE_URL": "postgresql://u:p@db.example.com:5432/postgres?sslmode=require",
+    }
+    Settings(**valid).validate_production_security()
+
+    for bad_override in (
+        {"JWT_SECRET": "change-me"},
+        {"JWT_SECRET": "short-secret-123"},
+        {"FRONTEND_ORIGINS": "*"},
+        {"FRONTEND_ORIGINS": "http://localhost:5173"},
+        {"FRONTEND_ORIGINS": "https://bioassist.netlify.app,http://127.0.0.1:5173"},
+        {"FRONTEND_ORIGINS": ""},
+        {"DATABASE_URL": ""},
+        {"DATABASE_URL": "sqlite:///./bioassist_local.db"},
+    ):
+        with pytest.raises(RuntimeError):
+            Settings(**{**valid, **bad_override}).validate_production_security()
+
+
+def test_create_admin_and_production_seed_guard(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import get_settings
+    from scripts import create_admin, seed as seed_mod
+
+    # Password < 12 chars or invalid email refused
+    with pytest.raises(ValueError):
+        create_admin.upsert_admin_from_env(
+            db_session, environ={"ADMIN_EMAIL": "bad-email", "ADMIN_PASSWORD": "LongPassword123"}
+        )
+    with pytest.raises(ValueError):
+        create_admin.upsert_admin_from_env(
+            db_session, environ={"ADMIN_EMAIL": "prodadmin@biorad.in", "ADMIN_PASSWORD": "short123"}
+        )
+
+    created_email = create_admin.upsert_admin_from_env(
+        db_session,
+        environ={
+            "ADMIN_EMAIL": "ProdAdmin@Biorad.in",
+            "ADMIN_PASSWORD": "StrongAdminPassword99!",
+            "ADMIN_NAME": "Prod Admin",
+        },
+    )
+    assert created_email == "prodadmin@biorad.in"
+    admin_row = db_session.query(User).filter(User.email == "prodadmin@biorad.in").one()
+    assert admin_row.role == "ADMIN"
+    assert admin_row.must_change_password is False
+    assert admin_row.is_active is True
+
+    # seed.py refuses ENV=production unless ALLOW_DEMO_SEED=1
+    s = get_settings()
+    monkeypatch.setattr(s, "ENV", "production")
+    monkeypatch.delenv("ALLOW_DEMO_SEED", raising=False)
     with pytest.raises(RuntimeError):
-        Settings(ENV="production", JWT_SECRET="change-me").validate_production_security()
-    Settings(ENV="production", JWT_SECRET="x" * 32).validate_production_security()
+        seed_mod.seed_database(db_session)
+
+    monkeypatch.setenv("ALLOW_DEMO_SEED", "1")
+    counts = seed_mod.seed_database(db_session)
+    assert counts["users"] >= 1
 
 
 def test_login_case_insensitive_and_me(client: TestClient) -> None:

@@ -1,4 +1,6 @@
 from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -20,6 +22,32 @@ def create_engine_from_url(url: str) -> Engine:
 
 engine = create_engine_from_url(settings.sqlalchemy_database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=Session)
+
+_rag_session_override: ContextVar[Session | None] = ContextVar("rag_session_override", default=None)
+
+
+@contextmanager
+def use_rag_db(db: Session) -> Generator[None, None, None]:
+    """Bind an active SQLAlchemy Session for downstream vector operations (preserves fixed seam signatures)."""
+    token = _rag_session_override.set(db)
+    try:
+        yield
+    finally:
+        _rag_session_override.reset(token)
+
+
+@contextmanager
+def open_rag_db() -> Generator[Session, None, None]:
+    """Yield the context-bound SQLAlchemy Session if active (e.g., request or test DB), else open SessionLocal."""
+    bound = _rag_session_override.get()
+    if bound is not None:
+        yield bound
+        return
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 def get_db() -> Generator[Session, None, None]:

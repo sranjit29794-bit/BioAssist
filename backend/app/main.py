@@ -28,7 +28,10 @@ from app.routers import (
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings.validate_production_security()
+    knowledge_service.ensure_upload_dir()
+    knowledge_service.ensure_model_cache_dirs()
     knowledge_service.mark_interrupted_jobs_failed()
+    knowledge_service.verify_indexed_manuals_integrity()
     if settings.RETRIEVER_BACKEND.strip().lower() == "real":
         threading.Thread(target=preload_embedder, name="rag-embedder-preload", daemon=True).start()
     if settings.OCR_BACKEND.strip().lower() == "real":
@@ -51,6 +54,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        max_age=600,
     )
     if settings.DEBUG_TIMING:
         application.add_middleware(RequestTimingMiddleware)

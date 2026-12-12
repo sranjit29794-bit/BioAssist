@@ -1,4 +1,4 @@
-"""Unit and integration tests for the merged real RAG (Chroma + PyMuPDF) and OCR (PaddleOCR) modules."""
+"""Unit and integration tests for real RAG (PostgreSQL pgvector + PyMuPDF) and OCR (PaddleOCR) modules."""
 
 from __future__ import annotations
 
@@ -9,33 +9,32 @@ from unittest.mock import MagicMock
 
 import fitz
 import pytest
+from sqlalchemy.orm import Session
 
 from app.ai import ocr, retriever
 from app.ai.ocr_engine import engine as ocr_engine, fields as ocr_fields
 from app.ai.rag import ingest as rag_ingest, search as rag_search
 from app.config import get_settings
+from app.models.knowledge import KnowledgeDocument
+from app.models.knowledge_chunk import EMBEDDING_DIM, KnowledgeChunk
+from app.models.product import Product
 
 
 @pytest.fixture(autouse=True)
-def _reset_ai_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _reset_ai_state(monkeypatch: pytest.MonkeyPatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "RETRIEVER_BACKEND", "stub")
     monkeypatch.setattr(settings, "OCR_BACKEND", "stub")
-    monkeypatch.setattr(settings, "CHROMA_DIR", str(tmp_path / "chroma_unit"))
     monkeypatch.setattr(settings, "CHUNK_SIZE", 800)
     monkeypatch.setattr(settings, "CHUNK_OVERLAP", 100)
 
     rag_ingest._embedder = None
     rag_ingest._embedder_model_name = None
-    rag_ingest._chroma_client = None
-    rag_ingest._chroma_dir_resolved = None
     ocr_engine._engine = None
     ocr_engine._engine_major_version = None
     yield
     rag_ingest._embedder = None
     rag_ingest._embedder_model_name = None
-    rag_ingest._chroma_client = None
-    rag_ingest._chroma_dir_resolved = None
     ocr_engine._engine = None
     ocr_engine._engine_major_version = None
 
@@ -51,7 +50,7 @@ def _make_sample_pdf(path: Path, pages_text: list[str]) -> Path:
 
 
 class _DeterministicEmbedder:
-    """Lightweight keyword-projection embedder for fast offline ChromaDB unit tests."""
+    """Lightweight 384-d keyword-projection embedder matching all-MiniLM-L6-v2 dimensions."""
 
     _TOPICS = ("calibration", "ba-480", "reagent", "throughput", "novascan", "xr-200", "warranty", "mars")
 
@@ -59,13 +58,16 @@ class _DeterministicEmbedder:
         vectors = []
         for txt in texts:
             lowered = txt.lower()
-            vec = [1.0 if term in lowered else 0.01 for term in self._TOPICS]
+            vec = [0.0] * EMBEDDING_DIM
+            for idx, term in enumerate(self._TOPICS):
+                vec[idx] = 1.0 if term in lowered else 0.01
             norm = sum(v * v for v in vec) ** 0.5
             vectors.append([v / norm for v in vec])
         return vectors
 
 
 def test_real_rag_ingest_retrieve_and_delete_with_generated_pdf(
+    db_session: Session,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -77,22 +79,50 @@ def test_real_rag_ingest_retrieve_and_delete_with_generated_pdf(
         ],
     )
 
+    product = Product(
+        sku="BA480-UNIT",
+        name="BA-480",
+        category="Clinical Chemistry",
+        status="active",
+        description="Unit test analyzer",
+        specs=[],
+    )
+    db_session.add(product)
+    db_session.flush()
+    doc = KnowledgeDocument(
+        id="doc-unit-1",
+        product_id=product.id,
+        title="BA-480 Mini Manual",
+        version="v1.0",
+        file_path="manuals/doc-unit-1/mini.pdf",
+        status="indexed",
+        is_active=True,
+    )
+    db_session.add(doc)
+    db_session.commit()
+
     settings = get_settings()
     monkeypatch.setattr(settings, "RETRIEVER_BACKEND", "real")
     monkeypatch.setattr(rag_ingest, "_get_embedder", lambda _name: _DeterministicEmbedder())
 
-    count = retriever.ingest_manual("doc-unit-1", str(pdf_path), "BA-480 Mini Manual", "BA-480")
+    count = retriever.ingest_manual(
+        "doc-unit-1",
+        str(pdf_path),
+        "BA-480 Mini Manual",
+        "BA-480",
+        product_id=product.id,
+    )
     assert count == 2
 
-    collection = rag_ingest.get_collection(create=False)
-    stored = collection.get(where={"doc_id": "doc-unit-1"}, include=["metadatas", "documents"])
-    assert len(stored["ids"]) == 2
-    for meta in stored["metadatas"]:
-        assert {"doc_id", "document", "page", "product", "chunk_id"} <= set(meta.keys())
-        assert meta["document"] == "BA-480 Mini Manual"
-        assert meta["product"] == "BA-480"
+    chunks = db_session.query(KnowledgeChunk).filter_by(document_id="doc-unit-1").all()
+    assert len(chunks) == 2
+    for chunk in chunks:
+        assert chunk.document_name == "BA-480 Mini Manual"
+        assert chunk.product_name == "BA-480"
+        assert chunk.product_id == product.id
+        assert len(chunk.embedding) == EMBEDDING_DIM
 
-    hits = retriever.retrieve("How often calibrate BA-480 reagent?", k=2)
+    hits = retriever.retrieve("How often calibrate BA-480 reagent?", k=2, product_id=product.id)
     assert len(hits) == 2
     assert hits[0]["document"] == "BA-480 Mini Manual"
     assert hits[0]["page"] == 2
@@ -101,8 +131,8 @@ def test_real_rag_ingest_retrieve_and_delete_with_generated_pdf(
 
     # Delete removes chunks cleanly
     retriever.delete_manual("doc-unit-1")
-    assert collection.count() == 0
-    assert retriever.retrieve("BA-480 calibration", k=2) == []
+    assert db_session.query(KnowledgeChunk).filter_by(document_id="doc-unit-1").count() == 0
+    assert retriever.retrieve("BA-480 calibration", k=2, product_id=product.id) == []
 
 
 def test_real_retrieve_runtime_error_falls_back_to_empty(monkeypatch: pytest.MonkeyPatch):
@@ -110,35 +140,19 @@ def test_real_retrieve_runtime_error_falls_back_to_empty(monkeypatch: pytest.Mon
     monkeypatch.setattr(settings, "RETRIEVER_BACKEND", "real")
 
     def _boom(*_args, **_kwargs):
-        raise RuntimeError("chroma index corrupted")
+        raise RuntimeError("pgvector query error")
 
     monkeypatch.setattr(rag_search, "search", _boom)
     assert retriever.retrieve("BA-480 calibration") == []
 
 
-def test_chroma_distance_to_cosine_similarity_clamping(monkeypatch: pytest.MonkeyPatch):
-    mock_collection = MagicMock()
-    mock_collection.count.return_value = 3
-    mock_collection.query.return_value = {
-        "documents": [["Chunk A", "Chunk B", "Chunk C"]],
-        "metadatas": [
-            [
-                {"document": "Doc A", "page": 2},
-                {"title": "Doc B", "page": "5"},
-                {"document": "Doc C", "page": 1},
-            ]
-        ],
-        "distances": [[0.35, -0.05, 1.4]],
-    }
-    mock_embedder = MagicMock()
-    mock_embedder.encode.return_value = [[0.1, 0.2]]
-    monkeypatch.setattr(rag_ingest, "get_collection", lambda create=False: mock_collection)
-    monkeypatch.setattr(rag_ingest, "get_embedder", lambda model_name=None: mock_embedder)
-
-    results = rag_search.search("test query", k=3)
-    assert [r["score"] for r in results] == [1.0, pytest.approx(0.65), 0.0]
-    assert results[0]["document"] == "Doc B"
-    assert results[1]["document"] == "Doc A"
+def test_pgvector_cosine_similarity_clamping():
+    v1 = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    v2 = [-1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    v3 = [0.6, 0.8] + [0.0] * (EMBEDDING_DIM - 2)
+    assert rag_search._cosine_similarity(v1, v1) == pytest.approx(1.0)
+    assert rag_search._cosine_similarity(v1, v2) == 0.0
+    assert rag_search._cosine_similarity(v1, v3) == pytest.approx(0.6)
 
 
 def test_real_ocr_does_not_bypass_on_filename_and_handles_corrupt_file(

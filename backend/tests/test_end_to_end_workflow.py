@@ -10,6 +10,7 @@ from app.ai import llm
 from app.ai.rag import ingest as rag_ingest
 from app.ai.rag import search as rag_search
 from app.config import get_settings
+from app.models.knowledge_chunk import KnowledgeChunk
 from app.storage import local as local_storage_mod
 from app.storage import supabase as supabase_storage_mod
 
@@ -34,18 +35,16 @@ def _make_pdf(path: Path, pages: list[str]) -> Path:
     return path
 
 
-def test_option1_extract_product_create_versioning_and_chroma_isolation(
+def test_option1_extract_product_create_versioning_and_pgvector_isolation(
     client: TestClient,
+    db_session,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     s = get_settings()
     monkeypatch.setattr(s, "RETRIEVER_BACKEND", "real")
-    monkeypatch.setattr(s, "CHROMA_DIR", str(tmp_path / "chroma"))
     monkeypatch.setattr(s, "UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(s, "RETRIEVAL_MIN_SCORE", 0.35)
-    rag_ingest._chroma_client = None
-    rag_ingest._chroma_dir_resolved = None
 
     admin_headers = _headers(_login(client, "admin@demo.com", "demo1234"))
     dist_headers = _headers(_login(client, "distributor@demo.com", "demo1234"))
@@ -157,32 +156,24 @@ def test_option1_extract_product_create_versioning_and_chroma_isolation(
     assert v1_row["chunk_count"] > 0
     assert v1_row["is_active"] is True
 
-    # Verify required Chroma metadata & idempotent reindex (chunk count unchanged)
-    col = rag_ingest.get_collection()
-    assert col is not None
-    v1_metas = col.get(where={"doc_id": v1_id}, include=["metadatas"])["metadatas"]
-    assert len(v1_metas) == v1_row["chunk_count"]
-    sample_meta = v1_metas[0]
-    for required_key in (
-        "chunk_id",
-        "product_id",
-        "product_name",
-        "document_id",
-        "document_name",
-        "document_version",
-        "page_number",
-        "section_heading",
-        "chunk_index",
-        "active_status",
-    ):
-        assert required_key in sample_meta
-    assert sample_meta["product_id"] == aquapure_id
-    assert sample_meta["document_version"] == "v1.0"
-    assert sample_meta["active_status"] is True
+    # Verify required pgvector chunk metadata & idempotent reindex (chunk count unchanged)
+    v1_chunks = db_session.query(KnowledgeChunk).filter_by(document_id=v1_id).all()
+    assert len(v1_chunks) == v1_row["chunk_count"]
+    sample_chunk = v1_chunks[0]
+    assert sample_chunk.chunk_id
+    assert sample_chunk.product_id == aquapure_id
+    assert sample_chunk.product_name == "AquaPure W-20 Laboratory Water Purifier"
+    assert sample_chunk.document_id == v1_id
+    assert sample_chunk.document_name == "AquaPure W-20 Operator Manual"
+    assert sample_chunk.document_version == "v1.0"
+    assert sample_chunk.page_number >= 1
+    assert sample_chunk.section_heading
+    assert sample_chunk.active_status is True
+    assert len(sample_chunk.embedding) == 384
 
     reidx = client.post(f"/api/admin/knowledge/{v1_id}/reindex", headers=admin_headers)
     assert reidx.status_code == 200
-    assert len(col.get(where={"doc_id": v1_id})["ids"]) == v1_row["chunk_count"]
+    assert db_session.query(KnowledgeChunk).filter_by(document_id=v1_id).count() == v1_row["chunk_count"]
 
     # 4. Upload v2.0 + Supplementary Guide without overwriting v1.0
     v2_pdf = _make_pdf(
@@ -258,9 +249,9 @@ def test_option1_extract_product_create_versioning_and_chroma_isolation(
     )
     assert dl.status_code == 200
     client.delete(f"/api/admin/knowledge/{v1_id}", headers=admin_headers)
-    assert len(col.get(where={"doc_id": v1_id})["ids"]) == 0
-    assert len(col.get(where={"doc_id": v2_id})["ids"]) > 0
-    assert len(col.get(where={"doc_id": up_other.json()['id']})["ids"]) > 0
+    assert db_session.query(KnowledgeChunk).filter_by(document_id=v1_id).count() == 0
+    assert db_session.query(KnowledgeChunk).filter_by(document_id=v2_id).count() > 0
+    assert db_session.query(KnowledgeChunk).filter_by(document_id=up_other.json()["id"]).count() > 0
 
 
 def test_product_video_upload_supabase_and_local_streaming_rbac(

@@ -1,4 +1,4 @@
-"""Manual PDF ingestion pipeline: extract, chunk, embed, and store in ChromaDB."""
+"""Manual PDF ingestion pipeline: extract, chunk, embed, and store in PostgreSQL pgvector."""
 
 from __future__ import annotations
 
@@ -13,15 +13,19 @@ import threading
 import time
 from typing import Any
 
-from app.config import BACKEND_DIR, get_settings
+from sqlalchemy import delete, func, select, update
+
+from app.config import get_settings
+from app.database import open_rag_db
+from app.models.knowledge_chunk import EMBEDDING_DIM, KnowledgeChunk
+from app.models.user import utc_now
 
 logger = logging.getLogger("bioassist.ingest")
 
 _MIN_PAGE_CHARS = 25
 _MIN_CHUNK_CHARS = 20
 _EMBED_BATCH_SIZE = 32
-_CHROMA_BATCH_SIZE = 64
-_COLLECTION_NAME = "manuals"
+_PG_BATCH_SIZE = 64
 
 _SENTENCE_BREAK_RE = re.compile(r"[.!?](?:\s|$)")
 _NUMBERED_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*)\.\s+([A-Z][^\n]{2,80})$")
@@ -30,10 +34,6 @@ _MD_HEADING_RE = re.compile(r"^#{1,4}\s+(.{2,80})$")
 _embedder_lock = threading.Lock()
 _embedder: Any = None
 _embedder_model_name: str | None = None
-
-_chroma_lock = threading.Lock()
-_chroma_client: Any = None
-_chroma_dir_resolved: str | None = None
 
 
 def _detect_heading(line: str) -> str | None:
@@ -50,7 +50,7 @@ def _detect_heading(line: str) -> str | None:
 
 
 class IngestError(Exception):
-    """Raised when manual extraction, embedding, or ChromaDB storage fails."""
+    """Raised when manual extraction, embedding, or pgvector storage fails."""
 
 
 def _import_required(module_name: str, package_label: str) -> Any:
@@ -60,13 +60,6 @@ def _import_required(module_name: str, package_label: str) -> Any:
         raise IngestError(
             f"Missing required package '{package_label}' (module '{module_name}')"
         ) from exc
-
-
-def _resolve_chroma_dir(chroma_dir: str) -> Path:
-    root = Path(chroma_dir)
-    resolved = (root if root.is_absolute() else BACKEND_DIR / root).resolve()
-    resolved.mkdir(parents=True, exist_ok=True)
-    return resolved
 
 
 def _get_embedder(model_name: str) -> Any:
@@ -90,33 +83,6 @@ def _get_embedder(model_name: str) -> Any:
         return _embedder
 
 
-def _get_chroma_client(chroma_dir: str) -> Any:
-    global _chroma_client, _chroma_dir_resolved
-    resolved_path = _resolve_chroma_dir(chroma_dir)
-    resolved_str = str(resolved_path)
-
-    if _chroma_client is not None and _chroma_dir_resolved == resolved_str:
-        return _chroma_client
-
-    with _chroma_lock:
-        if _chroma_client is not None and _chroma_dir_resolved == resolved_str:
-            return _chroma_client
-
-        chromadb = _import_required("chromadb", "chromadb")
-        chromadb_config = _import_required("chromadb.config", "chromadb")
-        try:
-            client = chromadb.PersistentClient(
-                path=resolved_str,
-                settings=chromadb_config.Settings(anonymized_telemetry=False),
-            )
-        except Exception as exc:
-            raise IngestError(f"Failed to initialize ChromaDB client: {type(exc).__name__}") from exc
-
-        _chroma_client = client
-        _chroma_dir_resolved = resolved_str
-        return _chroma_client
-
-
 def get_embedder(model_name: str | None = None) -> Any:
     """Return the lazily initialized SentenceTransformer singleton."""
     resolved_model = model_name or get_settings().EMBEDDING_MODEL
@@ -131,20 +97,6 @@ def preload_embedder() -> None:
             get_embedder(settings.EMBEDDING_MODEL)
     except Exception as exc:
         logger.warning("Background embedder preload failed: %s", type(exc).__name__)
-
-
-def get_collection(create: bool = False) -> Any | None:
-    """Return the Chroma 'manuals' collection, or None if missing when create=False."""
-    client = _get_chroma_client(get_settings().CHROMA_DIR)
-    if create:
-        return client.get_or_create_collection(
-            name=_COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
-    try:
-        return client.get_collection(name=_COLLECTION_NAME)
-    except Exception:
-        return None
 
 
 def _ocr_scanned_page(page: Any, fitz_mod: Any) -> str:
@@ -193,7 +145,6 @@ def extract_pages_with_total(file_path: str) -> tuple[list[tuple[int, str]], int
             if len(text) >= _MIN_PAGE_CHARS:
                 pages.append((idx + 1, text))
             else:
-                # Automatically run OCR fallback on low-text/scanned pages when enabled or when text layer is empty.
                 ocr_text = _ocr_scanned_page(page, fitz)
                 if len(ocr_text) >= _MIN_PAGE_CHARS:
                     pages.append((idx + 1, ocr_text))
@@ -294,7 +245,6 @@ def chunk_pages(
                 )
                 global_idx += 1
 
-            # Update carry_heading from lines within this slice for next chunk / next page
             carry_heading = _resolve_section_heading(text, end - 1, carry_heading)
 
             if end >= text_len:
@@ -327,47 +277,103 @@ def _encode_texts(embedder: Any, texts: list[str]) -> list[list[float]]:
     return vectors
 
 
-def _delete_doc_chunks(collection: Any, doc_id: str) -> None:
-    collection.delete(where={"doc_id": doc_id})
+def count_chunks_in_pgvector() -> int:
+    """Return total stored chunks in PostgreSQL knowledge_chunks."""
+    with open_rag_db() as db:
+        return int(db.scalar(select(func.count()).select_from(KnowledgeChunk)) or 0)
 
 
-def delete_manual_from_chroma(doc_id: str) -> None:
-    """Remove all chunks for `doc_id` from ChromaDB; succeed cleanly if doc or collection is absent."""
-    settings = get_settings()
-    client = _get_chroma_client(settings.CHROMA_DIR)
-
+def delete_manual_from_pgvector(doc_id: str) -> None:
+    """Remove all pgvector chunks belonging to `doc_id` safely."""
     try:
-        collection = client.get_collection(name=_COLLECTION_NAME)
-    except Exception:
-        return None
-
-    try:
-        _delete_doc_chunks(collection, doc_id)
-    except Exception:
-        return None
-    return None
+        with open_rag_db() as db:
+            db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id))
+            db.commit()
+    except Exception as exc:
+        logger.warning("pgvector delete failed for doc_id=%s: %s", doc_id, type(exc).__name__)
+        raise IngestError(f"Failed to delete manual chunks from pgvector: {type(exc).__name__}") from exc
 
 
-def set_document_active_in_chroma(doc_id: str, active: bool) -> int:
-    """Update active_status metadata for all existing chunks of `doc_id`; return updated count."""
-    collection = get_collection(create=False)
-    if collection is None:
-        return 0
-    try:
-        res = collection.get(where={"doc_id": doc_id}, include=["metadatas"])
-    except Exception:
-        return 0
-    ids = res.get("ids") or []
-    metas = res.get("metadatas") or []
-    if not ids:
-        return 0
-    updated_metas = []
-    for meta in metas:
-        next_meta = dict(meta or {})
-        next_meta["active_status"] = bool(active)
-        updated_metas.append(next_meta)
-    collection.update(ids=ids, metadatas=updated_metas)
-    return len(ids)
+def set_document_active_in_pgvector(doc_id: str, active: bool) -> int:
+    """Update active_status for all pgvector chunks of `doc_id`; return updated row count."""
+    with open_rag_db() as db:
+        res = db.execute(
+            update(KnowledgeChunk)
+            .where(KnowledgeChunk.document_id == doc_id)
+            .values(active_status=bool(active))
+        )
+        db.commit()
+        return int(res.rowcount or 0)
+
+
+def set_document_active(doc_id: str, active: bool) -> int:
+    """Update active_status metadata for all chunks in PostgreSQL pgvector."""
+    return set_document_active_in_pgvector(doc_id, active)
+
+
+def upsert_chunks_to_pgvector(
+    *,
+    doc_id: str,
+    product_id: str,
+    product_name: str,
+    title: str,
+    version: str,
+    document_type: str,
+    active_status: bool,
+    chunks: list[dict],
+    embeddings: list[list[float]],
+) -> int:
+    """Idempotently replace and store chunk embeddings for `doc_id` in PostgreSQL pgvector."""
+    if not product_id:
+        raise IngestError("product_id is required to store chunks in pgvector.")
+    if len(chunks) != len(embeddings):
+        raise IngestError("Embedding count mismatch")
+    for vec in embeddings:
+        if len(vec) != EMBEDDING_DIM:
+            raise IngestError(f"Expected {EMBEDDING_DIM}-dimensional embeddings, got {len(vec)}.")
+
+    seen_ids: set[str] = set()
+    now = utc_now()
+    rows: list[KnowledgeChunk] = []
+    for chunk, vec in zip(chunks, embeddings):
+        page_num = int(chunk["page"])
+        chunk_idx = int(chunk["index"])
+        cid = f"{doc_id}:{page_num}:{chunk_idx}"
+        if cid in seen_ids:
+            continue
+        seen_ids.add(cid)
+        rows.append(
+            KnowledgeChunk(
+                id=cid,
+                chunk_id=cid,
+                document_id=doc_id,
+                product_id=product_id,
+                product_name=str(product_name),
+                document_name=str(title),
+                document_version=str(version),
+                document_type=str(document_type),
+                page_number=page_num,
+                section_heading=str(chunk.get("section_heading") or "General")[:200],
+                chunk_index=chunk_idx,
+                active_status=bool(active_status),
+                content=str(chunk["text"]),
+                embedding=[float(x) for x in vec],
+                created_at=now,
+            )
+        )
+
+    with open_rag_db() as db:
+        try:
+            db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id))
+            for offset in range(0, len(rows), _PG_BATCH_SIZE):
+                db.add_all(rows[offset : offset + _PG_BATCH_SIZE])
+                db.flush()
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            raise IngestError(f"Failed to store manual chunks in pgvector: {type(exc).__name__}") from exc
+
+    return len(rows)
 
 
 def ingest_manual_detailed(
@@ -382,7 +388,7 @@ def ingest_manual_detailed(
     active_status: bool = True,
     status_callback: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Extract, chunk, embed, and idempotently store manual chunks in ChromaDB."""
+    """Extract, chunk, embed, and idempotently store manual chunks in PostgreSQL pgvector."""
     start = time.monotonic()
     settings = get_settings()
 
@@ -409,63 +415,22 @@ def ingest_manual_detailed(
         raise IngestError("Embedding count mismatch")
 
     _notify("indexing")
-    client = _get_chroma_client(settings.CHROMA_DIR)
-    try:
-        collection = client.get_or_create_collection(
-            name=_COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
-    except Exception as exc:
-        raise IngestError(f"Failed to open Chroma collection: {type(exc).__name__}") from exc
-
-    # Remove any prior chunks for this doc_id so re-ingestion stays idempotent.
-    try:
-        _delete_doc_chunks(collection, doc_id)
-    except Exception:
-        pass
-
     resolved_product_id = str(product_id or "")
-    try:
-        for offset in range(0, len(chunks), _CHROMA_BATCH_SIZE):
-            batch_chunks = chunks[offset : offset + _CHROMA_BATCH_SIZE]
-            batch_embs = embeddings[offset : offset + _CHROMA_BATCH_SIZE]
-            chunk_ids = [f"{doc_id}:{c['page']}:{c['index']}" for c in batch_chunks]
-            collection.add(
-                ids=chunk_ids,
-                documents=[c["text"] for c in batch_chunks],
-                embeddings=batch_embs,
-                metadatas=[
-                    {
-                        "chunk_id": f"{doc_id}:{c['page']}:{c['index']}",
-                        "product_id": resolved_product_id,
-                        "product_name": str(product),
-                        "document_id": doc_id,
-                        "document_name": str(title),
-                        "document_version": str(version),
-                        "document_type": str(document_type),
-                        "page_number": int(c["page"]),
-                        "section_heading": str(c.get("section_heading") or "General"),
-                        "chunk_index": int(c["index"]),
-                        "active_status": bool(active_status),
-                        # Compatibility aliases kept for existing tools/tests
-                        "doc_id": doc_id,
-                        "document": str(title),
-                        "page": int(c["page"]),
-                        "product": str(product),
-                    }
-                    for c in batch_chunks
-                ],
-            )
-    except Exception as exc:
-        try:
-            _delete_doc_chunks(collection, doc_id)
-        except Exception:
-            pass
-        raise IngestError(f"Failed to store manual chunks in ChromaDB: {type(exc).__name__}") from exc
+    upsert_chunks_to_pgvector(
+        doc_id=doc_id,
+        product_id=resolved_product_id,
+        product_name=str(product),
+        title=str(title),
+        version=str(version),
+        document_type=str(document_type),
+        active_status=bool(active_status),
+        chunks=chunks,
+        embeddings=embeddings,
+    )
 
     elapsed = time.monotonic() - start
     logger.info(
-        "Ingested manual doc_id=%s pages=%d chunks=%d elapsed_s=%.3f",
+        "Ingested manual doc_id=%s backend=pgvector pages=%d chunks=%d elapsed_s=%.3f",
         doc_id,
         total_pages,
         len(chunks),
@@ -474,7 +439,7 @@ def ingest_manual_detailed(
     return {"chunk_count": len(chunks), "page_count": total_pages}
 
 
-def ingest_manual_to_chroma(
+def ingest_manual_to_pgvector(
     doc_id: str,
     file_path: str,
     title: str,
@@ -486,7 +451,7 @@ def ingest_manual_to_chroma(
     active_status: bool = True,
     status_callback: Callable[[str], None] | None = None,
 ) -> int:
-    """Extract, chunk, embed, and store a product manual in ChromaDB; return chunk count."""
+    """Extract, chunk, embed, and store a product manual in PostgreSQL pgvector; return chunk count."""
     result = ingest_manual_detailed(
         doc_id,
         file_path,

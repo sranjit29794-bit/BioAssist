@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     SUPABASE_VIDEO_BUCKET: str = "product-videos"
     VIDEO_SIGNED_URL_EXPIRES_SECONDS: int = Field(default=3600, ge=60)
     MAX_VIDEO_UPLOAD_MB: int = Field(default=100, ge=1, le=500)
-    CHROMA_DIR: str = "chroma_data"
     DEBUG_TIMING: bool = False
     RETRIEVER_BACKEND: str = "real"
     OCR_BACKEND: str = "real"
@@ -51,6 +50,8 @@ class Settings(BaseSettings):
     INGEST_MAX_PAGES: int = Field(default=400, ge=1)
     INGEST_OCR_SCANNED_PAGES: bool = False
     OCR_DISABLE_MODEL_SOURCE_CHECK: bool = True
+    HF_HOME: str = ""
+    PADDLE_PDX_CACHE_HOME: str = ""
 
     @property
     def cors_origins(self) -> list[str]:
@@ -66,13 +67,39 @@ class Settings(BaseSettings):
         return url
 
     def validate_production_security(self) -> None:
-        """Refuse startup in production if JWT_SECRET is missing or left as a placeholder."""
-        if self.ENV.strip().lower() == "production":
-            secret = self.JWT_SECRET.strip()
-            if secret.lower() in PLACEHOLDER_SECRETS or len(secret) < 32:
+        """Refuse startup in production if JWT_SECRET, FRONTEND_ORIGINS, or DATABASE_URL is unsafe."""
+        if self.ENV.strip().lower() != "production":
+            return
+
+        secret = self.JWT_SECRET.strip()
+        if secret.lower() in PLACEHOLDER_SECRETS or len(secret) < 32:
+            raise RuntimeError(
+                "Refusing to start in production with placeholder or weak JWT_SECRET (<32 chars)."
+            )
+
+        origins = self.cors_origins
+        if not origins:
+            raise RuntimeError(
+                "Refusing to start in production without explicit FRONTEND_ORIGINS."
+            )
+        for origin in origins:
+            lowered = origin.lower()
+            if "*" in origin or "localhost" in lowered or "127.0.0.1" in lowered:
                 raise RuntimeError(
-                    "Refusing to start in production with placeholder or weak JWT_SECRET."
+                    "Refusing to start in production when FRONTEND_ORIGINS contains '*' or localhost."
                 )
+
+        db_url = self.DATABASE_URL.strip()
+        lowered_db = db_url.lower()
+        if (
+            not db_url
+            or lowered_db.startswith("sqlite")
+            or "your-password" in lowered_db
+            or "your-project" in lowered_db
+        ):
+            raise RuntimeError(
+                "Refusing to start in production without a valid non-SQLite DATABASE_URL."
+            )
 
 
 @lru_cache

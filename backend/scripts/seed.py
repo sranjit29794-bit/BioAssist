@@ -6,6 +6,7 @@ Usage:
 """
 import argparse
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import sys
 
@@ -217,8 +218,17 @@ def wipe_all_tables(db: Session) -> None:
     db.commit()
 
 
+def ensure_seed_allowed() -> None:
+    """Refuse demo seeding in production unless ALLOW_DEMO_SEED=1 is explicitly set."""
+    if settings.ENV.strip().lower() == "production" and os.environ.get("ALLOW_DEMO_SEED", "").strip() != "1":
+        raise RuntimeError(
+            "Refusing to seed demo accounts when ENV=production unless ALLOW_DEMO_SEED=1."
+        )
+
+
 def seed_database(db: Session) -> dict[str, int]:
     """Idempotently populate baseline users, products, onboarding steps, and tickets."""
+    ensure_seed_allowed()
     now = datetime.now(timezone.utc)
     users_by_email: dict[str, User] = {}
 
@@ -672,6 +682,11 @@ def main() -> None:
 
     if args.reset and settings.ENV.strip().lower() == "production":
         raise SystemExit("Refusing --reset when ENV=production.")
+
+    try:
+        ensure_seed_allowed()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
 
     with SessionLocal() as db:
         if args.reset:

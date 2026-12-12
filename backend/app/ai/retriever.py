@@ -176,7 +176,7 @@ def ingest_manual(
     if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
         from app.ai.rag import ingest as rag_ingest
 
-        return rag_ingest.ingest_manual_to_chroma(
+        result = rag_ingest.ingest_manual_detailed(
             doc_id,
             file_path,
             title,
@@ -187,6 +187,7 @@ def ingest_manual(
             active_status=active_status,
             status_callback=status_callback,
         )
+        return int(result["chunk_count"])
 
     time.sleep(3.5)
     try:
@@ -199,11 +200,11 @@ def ingest_manual(
 
 
 def set_manual_active(doc_id: str, active: bool) -> int:
-    """Update active_status metadata for all chunks of a manual in ChromaDB."""
+    """Update active_status metadata for all chunks of a manual in PostgreSQL pgvector."""
     if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
         from app.ai.rag import ingest as rag_ingest
 
-        return rag_ingest.set_document_active_in_chroma(doc_id, active)
+        return rag_ingest.set_document_active_in_pgvector(doc_id, active)
     return 0
 
 
@@ -213,10 +214,11 @@ def delete_manual(doc_id: str) -> None:
     Contract (FIXED seam):
         Deletes vectors for `doc_id` cleanly; safe if absent.
     """
-    if get_settings().RETRIEVER_BACKEND.strip().lower() == "real":
+    settings = get_settings()
+    if settings.RETRIEVER_BACKEND.strip().lower() == "real":
         from app.ai.rag import ingest as rag_ingest
 
-        rag_ingest.delete_manual_from_chroma(doc_id)
+        rag_ingest.delete_manual_from_pgvector(doc_id)
         return None
 
     return None

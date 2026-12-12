@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ai import llm, retriever
 from app.config import settings
+from app.database import use_rag_db
 from app.models.chat import Conversation, Message
 from app.models.product import Product
 from app.models.user import User, utc_now
@@ -370,21 +371,22 @@ def ask_question(
         suggest_ticket = False
         sources_dicts: list[dict] = []
     else:
-        if scoped_product is not None:
-            chunks = _call_retrieve(
-                retrieval_query,
-                k=top_k,
-                product_id=scoped_product.id,
-                product=scoped_product.name,
-            )
-            # In stub test mode or legacy chunks lacking product_id, only keep chunks matching product if product_id exists
-            chunks = [
-                c
-                for c in chunks
-                if not c.get("product_id") or c.get("product_id") == scoped_product.id
-            ]
-        else:
-            chunks = _call_retrieve(retrieval_query, k=top_k)
+        with use_rag_db(db):
+            if scoped_product is not None:
+                chunks = _call_retrieve(
+                    retrieval_query,
+                    k=top_k,
+                    product_id=scoped_product.id,
+                    product=scoped_product.name,
+                )
+                # In stub test mode or legacy chunks lacking product_id, only keep chunks matching product if product_id exists
+                chunks = [
+                    c
+                    for c in chunks
+                    if not c.get("product_id") or c.get("product_id") == scoped_product.id
+                ]
+            else:
+                chunks = _call_retrieve(retrieval_query, k=top_k)
 
         qualified = [c for c in chunks if float(c.get("score", 0.0)) >= min_score]
         best_score = max((float(c.get("score", 0.0)) for c in chunks), default=0.0)
